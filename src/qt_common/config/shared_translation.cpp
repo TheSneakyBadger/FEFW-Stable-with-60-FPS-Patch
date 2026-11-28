@@ -362,6 +362,11 @@ std::unique_ptr<TranslationMap> InitializeTranslations(QObject* parent) {
            tr("Enables GPU vendor-specific pipeline cache.\nThis option can improve shader loading "
               "time significantly in cases where the Vulkan driver does not store pipeline cache "
               "files internally."));
+    INSERT(Settings, fefw_switch_texture_detail, tr("Switch 2 texture detail"),
+           tr("With an upscaler drawing the scene bigger than the game does, textures keep more "
+              "detail at a distance than on the Switch 2. On, they use the Switch 2's detail "
+              "levels: small details such as the red highlights in characters' eyes fade with "
+              "distance as on the console, and distant textures look a little softer."));
     INSERT(Settings, enable_compute_pipelines, tr("Enable Compute Pipelines (Intel Vulkan Only)"),
            tr("Required by some games.\nThis setting only exists for Intel "
               "proprietary drivers and may crash if enabled.\nCompute pipelines are always enabled "

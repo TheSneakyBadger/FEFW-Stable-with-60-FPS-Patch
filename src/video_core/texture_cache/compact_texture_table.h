@@ -56,6 +56,7 @@ struct CompactTextureTable {
         u64 view_stamp{};
         u64 sampler_stamp{};
         u64 generation{};
+        bool scene_lod_bias{}; ///< Written with the scene's texture detail bias
         bool rescaled{};
         bool current{}; ///< Written for the table as it is now
         std::vector<u64> words;

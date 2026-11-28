@@ -726,6 +726,11 @@ struct Values {
 
     SwitchableSetting<bool> enable_compute_pipelines{linkage, false, "enable_compute_pipelines",
                                                      Category::RendererAdvanced};
+    /// Fortune's Eden: with the scene drawn bigger for the upscalers, textures in it pick the
+    /// detail levels the game picks at its own size (small details such as eye highlights fade
+    /// with distance as on the Switch 2), instead of sharper ones.
+    SwitchableSetting<bool> fefw_switch_texture_detail{linkage, false, "fefw_switch_texture_detail",
+                                                       Category::RendererAdvanced};
 
     SwitchableSetting<bool> use_video_framerate{linkage, false, "use_video_framerate",
                                                 Category::RendererAdvanced};
