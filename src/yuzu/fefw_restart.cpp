@@ -4,6 +4,8 @@
 #include "fefw_restart.h"
 
 #include <algorithm>
+#include <chrono>
+#include <fstream>
 #include <cstdlib>
 #include <cwchar>
 #include <optional>
@@ -14,6 +16,7 @@
 #include <QDir>
 #include <QProcess>
 
+#include "common/fs/path_util.h"
 #include "common/logging.h"
 
 #ifdef _WIN32
@@ -26,6 +29,19 @@
 namespace FefwRestart {
 namespace {
 std::optional<QStringList> requested;
+
+/// Appends a line to user/log/restart.txt (plain file writes: the log may be stopped by then, and
+/// a new Fortune's Eden that died before its log started would leave no trace otherwise).
+void Note(const std::string& line) {
+    try {
+        const auto path = Common::FS::GetEdenPath(Common::FS::EdenPath::LogDir) / "restart.txt";
+        std::ofstream file{path, std::ios::app};
+        const auto now = std::chrono::system_clock::now();
+        file << std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count()
+             << " pid " << QCoreApplication::applicationPid() << ": " << line << '\n';
+    } catch (...) {
+    }
+}
 #ifdef _WIN32
 constexpr wchar_t MutexName[] = L"Local\\FortunesEdenRestarting";
 
@@ -49,25 +65,6 @@ std::vector<std::wstring> MfgEnvironment() {
     return entries;
 }
 
-/// The MFG Unlocker sets variables of its own in the process it runs in (its state); a new
-/// Fortune's Eden that inherited them read its settings as "fixed 2x" instead of following the
-/// game. Back to what this one started with.
-void RestoreMfgEnvironment() {
-    for (const std::wstring& entry : MfgEnvironment()) {
-        if (std::ranges::find(mfg_environment_at_start, entry) != mfg_environment_at_start.end()) {
-            continue;
-        }
-        const std::wstring name = entry.substr(0, entry.find(L'='));
-        LOG_INFO(Frontend, "NVIDIA DLSS: not passed on to the new Fortune's Eden: {}",
-                 QString::fromStdWString(entry).toStdString());
-        SetEnvironmentVariableW(name.c_str(), nullptr);
-    }
-    for (const std::wstring& entry : mfg_environment_at_start) {
-        const size_t equals = entry.find(L'=');
-        SetEnvironmentVariableW(entry.substr(0, equals).c_str(),
-                                entry.substr(equals + 1).c_str());
-    }
-}
 #endif
 } // Anonymous namespace
 
@@ -79,13 +76,41 @@ void RunIfRequested(int exit_code) {
     if (!requested) {
         return;
     }
-    qputenv("FEFW_WAIT_FOR_PID",
-            QByteArray::number(static_cast<qulonglong>(QCoreApplication::applicationPid())));
+    const QByteArray pid =
+        QByteArray::number(static_cast<qulonglong>(QCoreApplication::applicationPid()));
 #ifdef _WIN32
     // Held by this process until it has gone (never closed: the system releases it then).
     void(CreateMutexW(nullptr, TRUE, MutexName));
 
-    RestoreMfgEnvironment();
+    // The new one's environment is built here and handed to CreateProcessW, instead of changing
+    // this process's own variables first: the MFG Unlocker (loaded in this process) set some of
+    // them, and changing them under it while it shuts down ended this process before the new
+    // one was started (F6 restart closed Fortune's Eden; #95).
+    std::vector<std::wstring> entries;
+    if (wchar_t* const block = GetEnvironmentStringsW()) {
+        for (const wchar_t* entry = block; *entry != L'\0'; entry += wcslen(entry) + 1) {
+            const std::wstring text{entry};
+            if (IsMfgVariable(text) || text.starts_with(L"FEFW_WAIT_FOR_PID=")) {
+                continue;
+            }
+            entries.push_back(text);
+        }
+        FreeEnvironmentStringsW(block);
+    }
+    for (const std::wstring& entry : mfg_environment_at_start) {
+        entries.push_back(entry);
+    }
+    entries.push_back(L"FEFW_WAIT_FOR_PID=" + QString::fromLatin1(pid).toStdWString());
+    // CreateProcessW wants the block sorted by name, ignoring case.
+    std::ranges::stable_sort(entries, [](const std::wstring& a, const std::wstring& b) {
+        return _wcsicmp(a.c_str(), b.c_str()) < 0;
+    });
+    std::wstring environment;
+    for (const std::wstring& entry : entries) {
+        environment += entry;
+        environment.push_back(L'\0');
+    }
+    environment.push_back(L'\0');
 
     // Started without this process's handles: Qt's startDetached let the new one inherit them
     // (the log, the MFG Unlocker's log), so it couldn't open its own log or the MFG Unlocker's,
@@ -103,12 +128,19 @@ void RunIfRequested(int exit_code) {
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
-    if (CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr,
-                       &startup, &process)) {
+    if (CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE,
+                       CREATE_UNICODE_ENVIRONMENT, environment.data(), nullptr, &startup,
+                       &process)) {
+        Note("started the new Fortune's Eden (pid " + std::to_string(process.dwProcessId) +
+             "): " + command_line.toStdString());
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
+    } else {
+        Note("could not start the new Fortune's Eden (error " + std::to_string(GetLastError()) +
+             "): " + command_line.toStdString());
     }
 #else
+    qputenv("FEFW_WAIT_FOR_PID", pid);
     QProcess::startDetached(QCoreApplication::applicationFilePath(), *requested);
 #endif
     static_cast<void>(exit_code);
@@ -127,12 +159,17 @@ void WaitForPrevious() {
     if (const char* const wait_for = std::getenv("FEFW_WAIT_FOR_PID")) {
         const DWORD pid = static_cast<DWORD>(std::strtoul(wait_for, nullptr, 10));
         _putenv("FEFW_WAIT_FOR_PID=");
+        DWORD result = WAIT_FAILED;
         if (pid != 0) {
             if (const HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, pid)) {
-                WaitForSingleObject(process, 20000);
+                result = WaitForSingleObject(process, 20000);
                 CloseHandle(process);
+            } else {
+                result = WAIT_OBJECT_0; // Already gone.
             }
         }
+        Note("started by pid " + std::to_string(pid) +
+             (result == WAIT_OBJECT_0 ? ", which has gone" : ", which was still running after 20 s"));
     }
 #endif
 }
