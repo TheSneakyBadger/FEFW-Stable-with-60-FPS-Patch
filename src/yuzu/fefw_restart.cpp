@@ -28,7 +28,9 @@
 
 namespace FefwRestart {
 namespace {
-std::optional<QStringList> requested;
+/// The new one's arguments, converted when asked for: read as QStrings after the main window had
+/// closed they came out empty, and the new one froze parsing its empty arguments (#95).
+std::optional<std::vector<std::wstring>> requested;
 
 /// Appends a line to user/log/restart.txt (plain file writes: the log may be stopped by then, and
 /// a new Fortune's Eden that died before its log started would leave no trace otherwise).
@@ -69,7 +71,14 @@ std::vector<std::wstring> MfgEnvironment() {
 } // Anonymous namespace
 
 void Request(const QStringList& arguments) {
-    requested = arguments;
+    std::vector<std::wstring> converted;
+    std::string text;
+    for (const QString& argument : arguments) {
+        converted.push_back(argument.toStdWString());
+        text += " \"" + argument.toStdString() + "\"";
+    }
+    requested = std::move(converted);
+    Note("asked to start a new Fortune's Eden with:" + text);
 }
 
 void RunIfRequested(int exit_code) {
@@ -115,16 +124,29 @@ void RunIfRequested(int exit_code) {
     // Started without this process's handles: Qt's startDetached let the new one inherit them
     // (the log, the MFG Unlocker's log), so it couldn't open its own log or the MFG Unlocker's,
     // however long it waited, and the MFG Unlocker fell back to 2x.
-    const auto quote = [](const QString& argument) {
-        QString quoted = argument;
-        quoted.replace(QStringLiteral("\""), QStringLiteral("\\\""));
-        return QStringLiteral("\"") + quoted + QStringLiteral("\"");
+    const auto quote = [](const std::wstring& argument) {
+        std::wstring quoted = L"\"";
+        for (const wchar_t c : argument) {
+            if (c == L'"') {
+                quoted += L'\\';
+            }
+            quoted += c;
+        }
+        return quoted + L"\"";
     };
-    QString command_line = quote(QDir::toNativeSeparators(QCoreApplication::applicationFilePath()));
-    for (const QString& argument : *requested) {
-        command_line += QLatin1Char(' ') + quote(argument);
+    std::wstring command = quote(
+        QDir::toNativeSeparators(QCoreApplication::applicationFilePath()).toStdWString());
+    for (const std::wstring& argument : *requested) {
+        command += L' ' + quote(argument);
     }
-    std::wstring command = command_line.toStdWString();
+    std::string command_text(static_cast<size_t>(WideCharToMultiByte(
+                                 CP_UTF8, 0, command.c_str(), -1, nullptr, 0, nullptr, nullptr)),
+                             '\0');
+    WideCharToMultiByte(CP_UTF8, 0, command.c_str(), -1, command_text.data(),
+                        static_cast<int>(command_text.size()), nullptr, nullptr);
+    if (!command_text.empty()) {
+        command_text.pop_back(); // The terminating null
+    }
     STARTUPINFOW startup{};
     startup.cb = sizeof(startup);
     PROCESS_INFORMATION process{};
@@ -132,16 +154,20 @@ void RunIfRequested(int exit_code) {
                        CREATE_UNICODE_ENVIRONMENT, environment.data(), nullptr, &startup,
                        &process)) {
         Note("started the new Fortune's Eden (pid " + std::to_string(process.dwProcessId) +
-             "): " + command_line.toStdString());
+             "): " + command_text);
         CloseHandle(process.hThread);
         CloseHandle(process.hProcess);
     } else {
         Note("could not start the new Fortune's Eden (error " + std::to_string(GetLastError()) +
-             "): " + command_line.toStdString());
+             "): " + command_text);
     }
 #else
     qputenv("FEFW_WAIT_FOR_PID", pid);
-    QProcess::startDetached(QCoreApplication::applicationFilePath(), *requested);
+    QStringList arguments;
+    for (const std::wstring& argument : *requested) {
+        arguments.push_back(QString::fromStdWString(argument));
+    }
+    QProcess::startDetached(QCoreApplication::applicationFilePath(), arguments);
 #endif
     static_cast<void>(exit_code);
 }
