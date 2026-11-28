@@ -51,6 +51,7 @@ signals:
     void SettingChanged();
     void PerformanceSettingsRequested();
     void AddGameFolderRequested();
+    void RemoveGameFolderRequested();
     void InstallRequested();
     void OpenSaveFolderRequested(u64 title_id, const QString& path);
     void OpenModsFolderRequested(u64 title_id, const QString& path);

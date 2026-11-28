@@ -369,6 +369,7 @@ private slots:
                                   const QtCommon::Game::ShortcutTarget target);
     void OnGameListOpenDirectory(const QString& directory);
     void OnGameListAddDirectory();
+    void OnRemoveGameFolder();
     void OnGameListShowList(bool show);
     void OnGameListOpenPerGameProperties(const std::string& file);
     void OnLinkToRyujinx(const u64& program_id);

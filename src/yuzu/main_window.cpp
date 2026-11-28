@@ -1659,6 +1659,8 @@ void MainWindow::ConnectWidgetEvents() {
             [this] { OnConfigurePage(tr("Performance")); });
     connect(fefw_home, &FefwHome::AddGameFolderRequested, this,
             &MainWindow::OnGameListAddDirectory);
+    connect(fefw_home, &FefwHome::RemoveGameFolderRequested, this,
+            &MainWindow::OnRemoveGameFolder);
     connect(fefw_home, &FefwHome::InstallRequested, this, &MainWindow::OnMenuInstallToNAND);
     connect(fefw_home, &FefwHome::OpenSaveFolderRequested, this,
             [this](u64 title_id, const QString& path) {
@@ -3385,6 +3387,34 @@ void MainWindow::OnGameListAddDirectory() {
         LOG_WARNING(Frontend, "Selected directory is already in the game list");
     }
 
+    OnSaveConfig();
+}
+
+void MainWindow::OnRemoveGameFolder() {
+    // The folders added with "Add a game folder" (not the built-in SD card and NAND entries).
+    QStringList folders;
+    for (const auto& dir : UISettings::values.game_dirs) {
+        if (dir.path != "SDMC" && dir.path != "UserNAND" && dir.path != "SysNAND") {
+            folders << QString::fromStdString(dir.path);
+        }
+    }
+    if (folders.isEmpty()) {
+        QMessageBox::information(this, tr("Remove a Game Folder"),
+                                 tr("No game folders have been added."));
+        return;
+    }
+    bool ok = false;
+    const QString folder = QInputDialog::getItem(
+        this, tr("Remove a Game Folder"),
+        tr("Fortune's Eden stops looking for games in the folder you choose. Nothing in it is "
+           "deleted."),
+        folders, 0, false, &ok);
+    if (!ok || folder.isEmpty()) {
+        return;
+    }
+    UISettings::values.game_dirs.removeOne(UISettings::GameDir{folder.toStdString(), false, false});
+    LOG_INFO(Frontend, "Game folder removed from the list: {}", folder.toStdString());
+    game_list->PopulateAsync(UISettings::values.game_dirs);
     OnSaveConfig();
 }
 

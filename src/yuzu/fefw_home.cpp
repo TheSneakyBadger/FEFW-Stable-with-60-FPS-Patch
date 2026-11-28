@@ -159,7 +159,18 @@ void FindGames(QStandardItem* parent, u64 program_id, std::vector<QStandardItem*
 QString CopyName(const QString& path) {
     const QFileInfo info{path};
     const QString folder = info.dir().dirName();
+    if (info.isDir() && info.fileName().compare(QStringLiteral("exefs"), Qt::CaseInsensitive) == 0) {
+        // Loose files: named by the game's folder, not its exefs folder.
+        return QObject::tr("%1 (loose files)").arg(folder);
+    }
     return info.isDir() ? info.fileName() : QStringLiteral("%1 / %2").arg(folder, info.fileName());
+}
+
+/// The same file or folder, however its separators and letter case were written (paths from the
+/// game list and from the recent files list don't always match).
+bool SamePath(const QString& a, const QString& b) {
+    return QDir::cleanPath(QDir::fromNativeSeparators(a))
+               .compare(QDir::cleanPath(QDir::fromNativeSeparators(b)), Qt::CaseInsensitive) == 0;
 }
 
 } // Anonymous namespace
@@ -261,19 +272,30 @@ std::string_view LogoLanguage() {
 /// Fortune's Weave's title logo from the player's copy of the game (base game romfs), cropped to
 /// its drawing; null when it can't be read.
 QImage ReadLogo(const QString& path) {
-    const auto file =
-        QtCommon::vfs->OpenFile(path.toStdString(), FileSys::OpenMode::Read);
-    if (file == nullptr) {
+    FileSys::VirtualDir romfs;
+    if (QFileInfo{path}.isDir()) {
+        // Loose files (the game list names their exefs folder): the romfs folder beside it.
+        for (const QString& candidate :
+             {path + QStringLiteral("/../romfs"), path + QStringLiteral("/romfs")}) {
+            romfs = QtCommon::vfs->OpenDirectory(
+                QDir::cleanPath(candidate).toStdString(), FileSys::OpenMode::Read);
+            if (romfs != nullptr) {
+                break;
+            }
+        }
+    } else if (const auto file =
+                   QtCommon::vfs->OpenFile(path.toStdString(), FileSys::OpenMode::Read)) {
+        const auto loader = Loader::GetLoader(*QtCommon::system, file);
+        FileSys::VirtualFile romfs_file;
+        if (loader != nullptr && loader->ReadRomFS(romfs_file) == Loader::ResultStatus::Success &&
+            romfs_file != nullptr) {
+            romfs = FileSys::ExtractRomFS(romfs_file);
+        }
+    }
+    if (romfs == nullptr) {
         return {};
     }
-    const auto loader = Loader::GetLoader(*QtCommon::system, file);
-    FileSys::VirtualFile romfs_file;
-    if (loader == nullptr || loader->ReadRomFS(romfs_file) != Loader::ResultStatus::Success ||
-        romfs_file == nullptr) {
-        return {};
-    }
-    const auto logo =
-        FileSys::FefwTitleLogo::Read(FileSys::ExtractRomFS(romfs_file), LogoLanguage());
+    const auto logo = FileSys::FefwTitleLogo::Read(romfs, LogoLanguage());
     if (!logo) {
         return {};
     }
@@ -537,6 +559,7 @@ void FefwHome::BuildGamePage(QWidget* page) {
     more->setMinimumSize(44, 34);
     QMenu* const more_menu = new QMenu(more);
     QAction* const add_folder = more_menu->addAction(tr("Add a game folder..."));
+    QAction* const remove_folder = more_menu->addAction(tr("Remove a game folder..."));
     open_saves = more_menu->addAction(tr("Open the save folder"));
     open_mods = more_menu->addAction(tr("Open the mods folder"));
     QAction* const install = more_menu->addAction(tr("Install an update or DLC..."));
@@ -872,6 +895,7 @@ void FefwHome::BuildGamePage(QWidget* page) {
     connect(settings, &QPushButton::clicked, this, &FefwHome::SettingsRequested);
     connect(updates, &QPushButton::clicked, this, &FefwHome::UpdateCheckRequested);
     connect(add_folder, &QAction::triggered, this, &FefwHome::AddGameFolderRequested);
+    connect(remove_folder, &QAction::triggered, this, &FefwHome::RemoveGameFolderRequested);
     connect(install, &QAction::triggered, this, &FefwHome::InstallRequested);
     connect(open_saves, &QAction::triggered, this, [this] {
         if (!game_path.isEmpty()) {
@@ -962,8 +986,8 @@ void FefwHome::Refresh(const QStandardItemModel& model) {
             return copy->data(GameListItemPath::FullPathRole).toString();
         };
         const auto found = [&](const QString& path) {
-            return std::ranges::find_if(copies,
-                                        [&](QStandardItem* copy) { return path_of(copy) == path; });
+            return std::ranges::find_if(
+                copies, [&](QStandardItem* copy) { return SamePath(path_of(copy), path); });
         };
         auto chosen = found(game_path);
         for (const QString& recent : UISettings::values.recent_files) {
