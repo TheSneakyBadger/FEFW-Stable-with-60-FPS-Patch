@@ -23,8 +23,9 @@ A portable, ready-to-play build of the Eden emulator for Windows (and Linux), ma
 
 It builds on Duck912's Fortune's Weave fork (eden-ns2-fe) and xDarkWindx's eden-fefw 1.12.
 
-## What's new in v1.7.6 (to v1.7.6.11)
+## What's new in v1.7.6 (to v1.7.6.12)
 
+- **F6 restart works with NVIDIA DLSS, closing no longer hangs, and save slots** (v1.7.6.12, [#95](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/95), [#94](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/94), [#96](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/96)): F7 backs up your save, Emulation → Save Slots restores it.
 - **Ultrawide: every dialogue speaker keeps their shape** (v1.7.6.11).
 - **Ultrawide: no dialogue speaker looks squeezed any more, and mouse panning stays on after a restart** (v1.7.6.10, [#92](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/92)).
 - **Closing no longer hangs forever, and Discord shows FE Fortune's Weave** (v1.7.6.9, [#94](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/94), [#62](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/62)).

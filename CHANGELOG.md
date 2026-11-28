@@ -1,5 +1,21 @@
 # Changelog
 
+## v1.7.6.12
+
+F6 restart works again, closing no longer hangs, and your save can be backed up with F7.
+
+- **F6 restart works with NVIDIA DLSS** ([#95](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/95)). With DLSS or DLSS frame generation on, a restart closes the window and opens a new Fortune's Eden with the game, because NVIDIA's frame generation can't be started twice in one run. The new one never started (Fortune's Eden just closed), and once that was fixed it froze, because the game it was asked to start arrived empty. Both are fixed: restarting, or stopping and starting the game again, brings it back after a few seconds.
+- **Closing no longer hangs or crashes** ([#94](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/94)). A background GPU thread could miss the signal to stop, so closing hung (v1.7.6.9's 20-second auto-quit then ended Fortune's Eden), or keep running after part of the graphics code was gone, which ends Fortune's Eden instantly with no error. From Lichii.
+- **Save slots** ([#96](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/96)). **F7** backs up your save, also while playing, with a note at the top of the game. **Emulation → Save Slots** lists the backups newest first, and restores one (while no game is running; your current save is kept as a "before restore" slot first), deletes one or opens the folder. Backups go in `user\save-backups`. F7 can be changed in the hotkey settings.
+- **Uploads during long loads.** When the game's uploads backed up during a long load, new ones could overwrite data that hadn't reached the GPU yet, and a texture could then show the wrong picture for the rest of the session. From Lichii.
+- **Shaders treat invalid numbers like the Switch 2's GPU**, which can show up as white blobs in bloom. The first start rebuilds some graphics pipelines, so it may load a little longer once. From Eglantine.
+- A rare texture setup no longer crashes Fortune's Eden. From Lichii.
+- The firmware version is no longer shown at the bottom right (it's still in the log).
+- Built with v1.7.6.5's speed profile.
+- The compiled-code list that comes with Fortune's Eden has the newest entries from testing.
+
+Everything else is as in [v1.7.6.11](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/releases/tag/v1.7.6.11).
+
 ## v1.7.6.11
 
 Every dialogue speaker now keeps their shape on ultrawide screens.
