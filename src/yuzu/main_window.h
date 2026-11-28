@@ -577,6 +577,10 @@ private:
     bool emulation_running = false;
     /// The game save slots are for: the running game's, else FE Fortune's Weave's.
     u64 SaveSlotsProgramId() const;
+    /// A short note shown over the game for a couple of seconds.
+    void ShowToast(const QString& text);
+    QLabel* toast = nullptr;
+    QTimer* toast_timer = nullptr;
     /// #94: set while the whole emulator is closing, so a stuck shutdown quits on its own.
     bool closing_emulator = false;
     bool refresh_rate_connected = false;

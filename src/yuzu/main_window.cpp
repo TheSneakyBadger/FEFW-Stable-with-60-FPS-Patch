@@ -2730,18 +2730,18 @@ bool CopyIntoSlot(const std::filesystem::path& save_folder, const std::filesyste
 
 std::vector<std::filesystem::path> ListSaveSlots(u64 program_id) {
     namespace fs = std::filesystem;
-    std::vector<fs::path> slots;
+    std::vector<fs::path> found;
     std::error_code ec;
     for (fs::directory_iterator it{SaveSlotsDir(program_id), ec}, end; !ec && it != end;
          it.increment(ec)) {
         std::error_code entry_ec;
         if (it->is_directory(entry_ec)) {
-            slots.push_back(it->path());
+            found.push_back(it->path());
         }
     }
     // Named by date and time: newest first.
-    std::ranges::sort(slots, std::greater<>{});
-    return slots;
+    std::ranges::sort(found, std::greater<>{});
+    return found;
 }
 } // Anonymous namespace
 
@@ -2754,22 +2754,54 @@ u64 MainWindow::SaveSlotsProgramId() const {
     return FefwSaveSlotsProgramId;
 }
 
+void MainWindow::ShowToast(const QString& text) {
+    // A small note over the game for a couple of seconds, like the performance overlay a frameless
+    // tool window (a child widget doesn't draw over the game's Vulkan surface).
+    if (toast == nullptr) {
+        toast = new QLabel(this);
+        toast->setWindowFlags(Qt::FramelessWindowHint | Qt::Tool | Qt::WindowStaysOnTopHint |
+                              Qt::WindowDoesNotAcceptFocus);
+        toast->setAttribute(Qt::WA_TranslucentBackground);
+        toast->setAttribute(Qt::WA_ShowWithoutActivating);
+        toast->setAttribute(Qt::WA_TransparentForMouseEvents);
+        toast->setStyleSheet(QStringLiteral(
+            "QLabel { background-color: rgba(20, 20, 28, 215); color: white; border-radius: 10px; "
+            "padding: 10px 18px; font-size: 15px; }"));
+        toast_timer = new QTimer(this);
+        toast_timer->setSingleShot(true);
+        connect(toast_timer, &QTimer::timeout, toast, &QWidget::hide);
+    }
+    toast->setText(text);
+    toast->adjustSize();
+    const QWidget* area = render_window != nullptr && render_window->isVisible()
+                              ? static_cast<QWidget*>(render_window)
+                              : static_cast<QWidget*>(this);
+    const QPoint top_left = area->mapToGlobal(QPoint{0, 0});
+    toast->move(top_left.x() + (area->width() - toast->width()) / 2, top_left.y() + 24);
+    toast->show();
+    toast->raise();
+    toast_timer->start(2500);
+}
+
 void MainWindow::OnBackUpSave() {
     const u64 program_id = SaveSlotsProgramId();
     const auto save_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::SaveDir);
     const auto folder = FindExistingSaveFolder(save_dir, program_id);
     if (!folder) {
         statusBar()->showMessage(tr("No save to back up yet"), 5000);
+        ShowToast(tr("No save to back up yet"));
         return;
     }
     const auto slot = NewSaveSlotPath(program_id, "");
     if (!CopyIntoSlot(*folder, slot, save_dir)) {
         statusBar()->showMessage(tr("Could not back up the save (see the log)"), 8000);
+        ShowToast(tr("Could not back up the save"));
         return;
     }
     const QString name = QString::fromStdString(Common::FS::PathToUTF8String(slot.filename()));
     LOG_INFO(Frontend, "Save slots: save backed up as \"{}\"", name.toStdString());
     statusBar()->showMessage(tr("Save backed up: %1").arg(name), 5000);
+    ShowToast(tr("Save backed up"));
 }
 
 void MainWindow::OnSaveSlots() {
