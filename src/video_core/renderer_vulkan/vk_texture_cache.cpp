@@ -5,6 +5,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <array>
 #include <optional>
@@ -3654,6 +3655,7 @@ Sampler::Sampler(TextureCacheRuntime& runtime, const Tegra::Texture::TSCEntry& t
 
     f32 min_lod = 0.0f;
     f32 max_lod = 0.25f;
+    has_mipmaps = tsc.mipmap_filter != TextureMipmapFilter::None;
     if (tsc.mipmap_filter != TextureMipmapFilter::None) {
         min_lod = tsc.MinLod();
         max_lod = tsc.MaxLod();
@@ -3763,6 +3765,13 @@ VkSampler Sampler::Emplace(VariantKey key) {
         create_info.anisotropyEnable = static_cast<VkBool32>(default_anisotropy > 1.0f);
         create_info.maxAnisotropy = default_anisotropy;
     }
+    if (key.scene_lod_bias) {
+        // The scene is up_factor times bigger than the game draws it: the GPU picks detail levels
+        // log2(up_factor) sharper; this bias brings them back to the game's.
+        const f32 bias = std::log2((std::max)(Settings::values.resolution_info.up_factor, 1.0f));
+        const f32 max_bias = device_ptr->GetMaxSamplerLodBias();
+        create_info.mipLodBias = std::clamp(create_info.mipLodBias + bias, -max_bias, max_bias);
+    }
     if (!custom_border) {
         create_info.borderColor = ConvertBorderColor(color);
     }
@@ -3773,8 +3782,9 @@ VkSampler Sampler::Emplace(VariantKey key) {
     return *variants.back().sampler;
 }
 
-VkSampler Sampler::HandleFor(const ImageView& image_view, bool is_depth) {
+VkSampler Sampler::HandleFor(const ImageView& image_view, bool is_depth, bool scene_lod_bias) {
     VariantKey key = MakeKey(image_view, is_depth);
+    key.scene_lod_bias = scene_lod_bias && has_mipmaps;
     if (variants.size() >= MAX_VARIANTS) {
         key.srgb_border = false;
         key.swizzle = {};

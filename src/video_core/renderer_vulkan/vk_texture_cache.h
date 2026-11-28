@@ -700,7 +700,8 @@ public:
         return *variants.front().sampler;
     }
 
-    [[nodiscard]] VkSampler HandleFor(const ImageView& image_view, bool is_depth);
+    [[nodiscard]] VkSampler HandleFor(const ImageView& image_view, bool is_depth,
+                                      bool scene_lod_bias = false);
 
 private:
     struct VariantKey {
@@ -709,6 +710,7 @@ private:
         bool drop_reduction;
         bool drop_custom_border;
         bool srgb_border;
+        bool scene_lod_bias; ///< Drawn into the bigger scene: detail levels as at the game's size
         std::array<VkComponentSwizzle, 4> swizzle;
 
         bool operator==(const VariantKey&) const noexcept = default;
@@ -740,6 +742,7 @@ private:
     f32 default_anisotropy{1.0f};
 
     bool has_added_anisotropy{};
+    bool has_mipmaps{};
     bool has_linear_filtering{};
     bool has_depth_comparison{};
     bool has_minmax_reduction{};

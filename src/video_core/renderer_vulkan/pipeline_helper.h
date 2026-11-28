@@ -371,7 +371,8 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
                                  const Shader::Info& info, RescalingPushConstant& rescaling,
                                  const VideoCommon::SamplerId*& samplers,
                                  const VideoCommon::ImageViewInOut*& views,
-                                 CompactTextureBinding* compact = nullptr) {
+                                 CompactTextureBinding* compact = nullptr,
+                                 bool scene_lod_bias = false) {
     const u32 num_texture_buffers = Shader::NumDescriptors(info.texture_buffer_descriptors);
     const u32 num_image_buffers = Shader::NumDescriptors(info.image_buffer_descriptors);
     views += num_texture_buffers;
@@ -415,7 +416,7 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
                 if (null_image_view != VK_NULL_HANDLE) vk_image_view = null_image_view;
             }
             Sampler& sampler{texture_cache.GetSampler(sampler_id)};
-            const VkSampler vk_sampler{sampler.HandleFor(image_view, desc.is_depth)};
+            const VkSampler vk_sampler{sampler.HandleFor(image_view, desc.is_depth, scene_lod_bias)};
             return SampledImage{vk_image_view, vk_sampler, texture_cache.IsRescaling(image_view)};
         };
         // A compact table: one SampledImage per distinct pair, then one copy per element.
@@ -437,6 +438,7 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
             // element (same view and sampler ids, same descriptor), and reusable as they are when
             // the table did not change and the banks are the same.
             const bool patchable = cache.generation == generation &&
+                                   cache.scene_lod_bias == scene_lod_bias &&
                                    cache.words.size() == size_t{desc.count} * words_per_entry &&
                                    cache.keys.size() == desc.count;
             const bool same_banks = patchable && cache.current && reusable &&
@@ -513,6 +515,7 @@ inline void PushImageDescriptors(TextureCache& texture_cache,
                 cache.view_stamp = block.view_stamp;
                 cache.sampler_stamp = block.sampler_stamp;
                 cache.generation = generation;
+                cache.scene_lod_bias = scene_lod_bias;
                 cache.rescaled = is_rescaled;
                 cache.current = true;
                 cache.words.resize(size_t{desc.count} * words_per_entry);

@@ -370,6 +370,11 @@ public:
         return properties.properties.limits.maxPushConstantsSize;
     }
 
+    /// Largest sampler level-of-detail bias, either way.
+    f32 GetMaxSamplerLodBias() const {
+        return properties.properties.limits.maxSamplerLodBias;
+    }
+
 #define FN_MAX_LIMIT_LIST \
     FN_MAX_LIMIT_ELEM(ComputeSharedMemorySize) \
     FN_MAX_LIMIT_ELEM(PerStageDescriptorSampledImages) \

@@ -1293,11 +1293,24 @@ bool GraphicsPipeline::ConfigureImpl(bool is_indexed) {
         .view_ids = compact_view_ids,
         .sampler_ids = compact_sampler_ids,
     };
+    // Switch 2 texture detail: a draw into the bigger scene (a colour or depth target no taller
+    // than the scene, which upscaler quality modes draw bigger) samples with a detail bias. The
+    // render targets are bound after the descriptors, so their size is read from the registers.
+    const bool scene_lod_bias = [&] {
+        const auto& info = Settings::values.resolution_info;
+        if (!info.scene_only || !info.active ||
+            !Settings::values.fefw_switch_texture_detail.GetValue()) {
+            return false;
+        }
+        const u32 height = regs.zeta_enable ? regs.zeta_size.height : regs.rt[0].height;
+        return height != 0 && info.ScalesHeight(height);
+    }();
     const auto prepare_stage{[&](size_t stage) LAMBDA_FORCEINLINE {
         buffer_cache.BindHostStageBuffers(stage);
         VideoCommon::BackStats::Mark(VideoCommon::BackStats::StageBuffers);
         PushImageDescriptors(texture_cache, guest_descriptor_queue, stage_infos[stage], rescaling,
-                             samplers_it, views_it, compact_blocks.empty() ? nullptr : &compact_binding);
+                             samplers_it, views_it, compact_blocks.empty() ? nullptr : &compact_binding,
+                             scene_lod_bias);
         VideoCommon::BackStats::Mark(VideoCommon::BackStats::PushImages);
         const auto& info{stage_infos[stage]};
         if (info.uses_render_area) {
