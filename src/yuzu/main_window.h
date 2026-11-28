@@ -343,6 +343,8 @@ private:
 private slots:
     void OnStartGame();
     void OnRestartGame();
+    void OnBackUpSave();
+    void OnSaveSlots();
     void OnPauseGame();
     void OnPauseContinueGame();
     void OnStopGame();
@@ -573,6 +575,8 @@ private:
 
     // Whether emulation is currently running in yuzu.
     bool emulation_running = false;
+    /// The game save slots are for: the running game's, else FE Fortune's Weave's.
+    u64 SaveSlotsProgramId() const;
     /// #94: set while the whole emulator is closing, so a stuck shutdown quits on its own.
     bool closing_emulator = false;
     bool refresh_rate_connected = false;

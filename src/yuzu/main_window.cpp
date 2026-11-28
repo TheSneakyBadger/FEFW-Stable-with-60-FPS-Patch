@@ -88,6 +88,13 @@
 #include <QDir>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <fstream>
+#include <QMessageBox>
+#include <QDialog>
+#include <QVBoxLayout>
+#include <QPushButton>
+#include <QListWidget>
+#include <QDateTime>
 #include <QMenu>
 #include <QSlider>
 #include <QWidgetAction>
@@ -1448,6 +1455,7 @@ void MainWindow::InitializeHotkeys() {
     LinkActionShortcut(ui->action_Load_Amiibo, QStringLiteral("Load/Remove Amiibo"));
     LinkActionShortcut(ui->action_Exit, QStringLiteral("Exit Eden"));
     LinkActionShortcut(ui->action_Restart, QStringLiteral("Restart Emulation"));
+    LinkActionShortcut(ui->action_Back_Up_Save, QStringLiteral("Back Up Save"));
     LinkActionShortcut(ui->action_Pause, QStringLiteral("Continue/Pause Emulation"));
     LinkActionShortcut(ui->action_Stop, QStringLiteral("Stop Emulation"));
     LinkActionShortcut(ui->action_Show_Filter_Bar, QStringLiteral("Toggle Filter Bar"));
@@ -1700,6 +1708,8 @@ void MainWindow::ConnectMenuEvents() {
     connect_menu(ui->action_Open_Mods_Page, &MainWindow::OnOpenModsPage);
     connect_menu(ui->action_Open_UserHandbook, &MainWindow::OnOpenUserHandbook);
     connect_menu(ui->action_Restart, &MainWindow::OnRestartGame);
+    connect_menu(ui->action_Back_Up_Save, &MainWindow::OnBackUpSave);
+    connect_menu(ui->action_Save_Slots, &MainWindow::OnSaveSlots);
     connect_menu(ui->action_Configure, &MainWindow::OnConfigure);
     connect_menu(ui->action_Configure_Current_Game, &MainWindow::OnConfigurePerGame);
 
@@ -2482,9 +2492,7 @@ void MainWindow::OnEmulationStopped() {
     renderer_status_button->setEnabled(!UISettings::values.has_broken_vulkan);
     refresh_button->setEnabled(true);
 
-    if (!firmware_label->text().isEmpty()) {
-        firmware_label->setVisible(true);
-    }
+    // Fortune's Eden: the firmware version isn't shown in the status bar.
 
     current_game_path.clear();
 
@@ -2674,6 +2682,242 @@ std::optional<std::filesystem::path> FindExistingSaveFolder(const std::filesyste
     return best;
 }
 } // Anonymous namespace
+
+// Fortune's Eden save slots (#96): copies of the game's save folder in user/save-backups/<program
+// ID>/<date time>, made with F7 (also while playing) and restored from Emulation > Save Slots
+// while no game runs.
+namespace {
+constexpr u64 FefwSaveSlotsProgramId = 0x04007EF01F8AE000ULL; // FE Fortune's Weave
+constexpr char SaveSlotSourceFile[] = "fefw-save-source.txt";
+
+std::filesystem::path SaveSlotsDir(u64 program_id) {
+    return Common::FS::GetEdenPath(Common::FS::EdenPath::EdenDir) / "save-backups" /
+           fmt::format("{:016X}", program_id);
+}
+
+std::filesystem::path NewSaveSlotPath(u64 program_id, std::string_view suffix) {
+    const QString stamp =
+        QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH-mm-ss"));
+    const auto base = SaveSlotsDir(program_id);
+    std::filesystem::path path = base / (stamp.toStdString() + std::string{suffix});
+    for (int n = 2; std::filesystem::exists(path); ++n) {
+        path = base / fmt::format("{}{} ({})", stamp.toStdString(), suffix, n);
+    }
+    return path;
+}
+
+/// Copies the save folder's files into a new slot folder; false (and nothing kept) on failure.
+bool CopyIntoSlot(const std::filesystem::path& save_folder, const std::filesystem::path& slot,
+                  const std::filesystem::path& save_dir) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::create_directories(slot, ec);
+    if (!ec) {
+        fs::copy(save_folder, slot, fs::copy_options::recursive, ec);
+    }
+    if (ec) {
+        LOG_ERROR(Frontend, "Save slots: could not copy the save into {}: {}",
+                  Common::FS::PathToUTF8String(slot), ec.message());
+        std::error_code remove_ec;
+        fs::remove_all(slot, remove_ec);
+        return false;
+    }
+    // Where the save came from, relative to the save folder, for restoring it there.
+    std::ofstream{slot / SaveSlotSourceFile}
+        << Common::FS::PathToUTF8String(fs::relative(save_folder, save_dir, ec));
+    return true;
+}
+
+std::vector<std::filesystem::path> ListSaveSlots(u64 program_id) {
+    namespace fs = std::filesystem;
+    std::vector<fs::path> slots;
+    std::error_code ec;
+    for (fs::directory_iterator it{SaveSlotsDir(program_id), ec}, end; !ec && it != end;
+         it.increment(ec)) {
+        std::error_code entry_ec;
+        if (it->is_directory(entry_ec)) {
+            slots.push_back(it->path());
+        }
+    }
+    // Named by date and time: newest first.
+    std::ranges::sort(slots, std::greater<>{});
+    return slots;
+}
+} // Anonymous namespace
+
+u64 MainWindow::SaveSlotsProgramId() const {
+    if (emulation_running) {
+        if (const u64 id = QtCommon::system->GetApplicationProcessProgramID(); id != 0) {
+            return id;
+        }
+    }
+    return FefwSaveSlotsProgramId;
+}
+
+void MainWindow::OnBackUpSave() {
+    const u64 program_id = SaveSlotsProgramId();
+    const auto save_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::SaveDir);
+    const auto folder = FindExistingSaveFolder(save_dir, program_id);
+    if (!folder) {
+        statusBar()->showMessage(tr("No save to back up yet"), 5000);
+        return;
+    }
+    const auto slot = NewSaveSlotPath(program_id, "");
+    if (!CopyIntoSlot(*folder, slot, save_dir)) {
+        statusBar()->showMessage(tr("Could not back up the save (see the log)"), 8000);
+        return;
+    }
+    const QString name = QString::fromStdString(Common::FS::PathToUTF8String(slot.filename()));
+    LOG_INFO(Frontend, "Save slots: save backed up as \"{}\"", name.toStdString());
+    statusBar()->showMessage(tr("Save backed up: %1").arg(name), 5000);
+}
+
+void MainWindow::OnSaveSlots() {
+    namespace fs = std::filesystem;
+    const u64 program_id = SaveSlotsProgramId();
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Save Slots"));
+    dialog.resize(520, 420);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* info = new QLabel(
+        tr("Copies of your save, newest first. F7 makes one, also while playing.\n"
+           "Restoring replaces your current save (a copy of it is made first), and only works "
+           "while no game is running."),
+        &dialog);
+    info->setWordWrap(true);
+    layout->addWidget(info);
+    auto* list = new QListWidget(&dialog);
+    layout->addWidget(list);
+    auto* buttons = new QHBoxLayout();
+    auto* back_up = new QPushButton(tr("Back Up Now"), &dialog);
+    auto* restore = new QPushButton(tr("Restore"), &dialog);
+    auto* remove = new QPushButton(tr("Delete"), &dialog);
+    auto* open = new QPushButton(tr("Open Folder"), &dialog);
+    auto* close = new QPushButton(tr("Close"), &dialog);
+    for (auto* button : {back_up, restore, remove, open}) {
+        buttons->addWidget(button);
+    }
+    buttons->addStretch();
+    buttons->addWidget(close);
+    layout->addLayout(buttons);
+
+    const auto refresh = [list, program_id] {
+        list->clear();
+        for (const auto& slot : ListSaveSlots(program_id)) {
+            list->addItem(QString::fromStdString(Common::FS::PathToUTF8String(slot.filename())));
+        }
+        if (list->count() > 0) {
+            list->setCurrentRow(0);
+        }
+    };
+    const auto update_buttons = [this, list, restore, remove] {
+        const bool selected = list->currentItem() != nullptr;
+        restore->setEnabled(selected && !emulation_running);
+        restore->setToolTip(emulation_running ? tr("Stop the game first") : QString{});
+        remove->setEnabled(selected);
+    };
+    connect(list, &QListWidget::currentRowChanged, &dialog, update_buttons);
+    refresh();
+    update_buttons();
+
+    connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
+    connect(back_up, &QPushButton::clicked, &dialog, [this, refresh, update_buttons] {
+        OnBackUpSave();
+        refresh();
+        update_buttons();
+    });
+    connect(open, &QPushButton::clicked, &dialog, [program_id] {
+        std::error_code ec;
+        fs::create_directories(SaveSlotsDir(program_id), ec);
+        QDesktopServices::openUrl(QUrl::fromLocalFile(QString::fromStdString(
+            Common::FS::PathToUTF8String(SaveSlotsDir(program_id)))));
+    });
+    connect(remove, &QPushButton::clicked, &dialog, [&dialog, list, program_id, refresh,
+                                                     update_buttons] {
+        if (list->currentItem() == nullptr) {
+            return;
+        }
+        const QString name = list->currentItem()->text();
+        if (QMessageBox::question(&dialog, tr("Delete Save Slot"),
+                                  tr("Delete the save slot \"%1\"? This can't be undone.")
+                                      .arg(name)) != QMessageBox::Yes) {
+            return;
+        }
+        std::error_code ec;
+        fs::remove_all(SaveSlotsDir(program_id) / name.toStdString(), ec);
+        LOG_INFO(Frontend, "Save slots: \"{}\" deleted", name.toStdString());
+        refresh();
+        update_buttons();
+    });
+    connect(restore, &QPushButton::clicked, &dialog, [this, &dialog, list, program_id, refresh,
+                                                      update_buttons] {
+        if (list->currentItem() == nullptr || emulation_running) {
+            return;
+        }
+        const QString name = list->currentItem()->text();
+        const fs::path slot = SaveSlotsDir(program_id) / name.toStdString();
+        const auto save_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::SaveDir);
+        std::optional<fs::path> target = FindExistingSaveFolder(save_dir, program_id);
+        if (!target) {
+            std::ifstream source{slot / SaveSlotSourceFile};
+            std::string relative;
+            if (std::getline(source, relative) && !relative.empty()) {
+                target = save_dir / std::filesystem::u8path(relative);
+            }
+        }
+        if (!target) {
+            QMessageBox::warning(&dialog, tr("Restore Save"),
+                                 tr("Start the game once so it has a save folder, then try "
+                                    "again."));
+            return;
+        }
+        if (QMessageBox::question(
+                &dialog, tr("Restore Save"),
+                tr("Replace your current save with \"%1\"?\n\nA copy of your current save is "
+                   "kept as a save slot first.")
+                    .arg(name)) != QMessageBox::Yes) {
+            return;
+        }
+        std::error_code ec;
+        if (FindExistingSaveFolder(save_dir, program_id) &&
+            !CopyIntoSlot(*target, NewSaveSlotPath(program_id, " (before restore)"), save_dir)) {
+            QMessageBox::warning(&dialog, tr("Restore Save"),
+                                 tr("Could not keep a copy of your current save, so nothing was "
+                                    "changed (see the log)."));
+            return;
+        }
+        // The slot replaces the save folder's contents exactly.
+        fs::create_directories(*target, ec);
+        for (fs::directory_iterator it{*target, ec}, end; !ec && it != end; it.increment(ec)) {
+            std::error_code remove_ec;
+            fs::remove_all(it->path(), remove_ec);
+        }
+        bool ok = !ec;
+        for (fs::directory_iterator it{slot, ec}, end; ok && !ec && it != end; it.increment(ec)) {
+            if (it->path().filename() == SaveSlotSourceFile) {
+                continue;
+            }
+            std::error_code copy_ec;
+            fs::copy(it->path(), *target / it->path().filename(), fs::copy_options::recursive,
+                     copy_ec);
+            ok = !copy_ec;
+        }
+        LOG_INFO(Frontend, "Save slots: \"{}\" restored ({})", name.toStdString(),
+                 ok ? "done" : "failed");
+        if (ok) {
+            QMessageBox::information(&dialog, tr("Restore Save"),
+                                     tr("\"%1\" is now your save.").arg(name));
+        } else {
+            QMessageBox::warning(&dialog, tr("Restore Save"),
+                                 tr("Restoring failed part way (see the log). Your previous save "
+                                    "is in the save slot marked \"before restore\"."));
+        }
+        refresh();
+        update_buttons();
+    });
+    dialog.exec();
+}
 
 void MainWindow::OnGameListOpenFolder(u64 program_id, GameListOpenTarget target,
                                       const std::string& game_path) {
@@ -5030,7 +5274,8 @@ void MainWindow::SetFirmwareVersion() {
         return;
     }
 
-    firmware_label->setVisible(true);
+    // Fortune's Eden: the firmware version isn't shown in the status bar (it stays in the log).
+    firmware_label->setVisible(false);
     ui->menu_Applets->setEnabled(true);
     ui->menu_Create_Shortcuts->setEnabled(true);
 
