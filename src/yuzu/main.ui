@@ -88,6 +88,9 @@
     <addaction name="action_Stop"/>
     <addaction name="action_Restart"/>
     <addaction name="separator"/>
+    <addaction name="action_Back_Up_Save"/>
+    <addaction name="action_Save_Slots"/>
+    <addaction name="separator"/>
     <addaction name="action_Configure"/>
     <addaction name="action_Configure_Current_Game"/>
    </widget>
@@ -384,6 +387,16 @@
    </property>
    <property name="text">
     <string>F&amp;ullscreen</string>
+   </property>
+  </action>
+  <action name="action_Back_Up_Save">
+   <property name="text">
+    <string>&amp;Back Up Save</string>
+   </property>
+  </action>
+  <action name="action_Save_Slots">
+   <property name="text">
+    <string>Save S&amp;lots...</string>
    </property>
   </action>
   <action name="action_Restart">
