@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.7.6.13
+
+Home screen fixes: loose game files get the logo, your chosen copy is remembered, and a game folder can be removed.
+
+- **Loose game files show the game's logo.** With the game as loose files (an `exefs` and a `romfs` folder), the home screen showed the written title instead of the logo, and its layout sat lower. The logo is now read from the `romfs` folder, so it looks the same as with a packed game, and the copy list names loose files by the game's folder ("FEFW (loose files)") instead of "exefs".
+- **The copy you chose is remembered.** With more than one copy of the game, Fortune's Eden went back to the first one at every start: the game list and the recent files list wrote the same path differently, so it never matched. It now picks your last choice again.
+- **Remove a game folder.** **Mods / Saves → Remove a game folder…** lists the folders you added; the one you choose is no longer searched for games. Nothing in it is deleted.
+- Built with v1.7.6.5's speed profile.
+- The compiled-code list that comes with Fortune's Eden has the newest entries from testing.
+
+Everything else is as in [v1.7.6.12](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/releases/tag/v1.7.6.12).
+
 ## v1.7.6.12
 
 F6 restart works again, closing no longer hangs, and your save can be backed up with F7.
