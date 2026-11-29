@@ -176,10 +176,50 @@ VkRect2D GetScissorState(const Maxwell& regs, size_t index, u32 up_scale = 1, u3
 // the centred 16:9 area. When the vertex stage's camera buffer holds exactly that camera, its x
 // row is scaled by 2560/3440 so the routes land in the same centred area. The camera is matched
 // bit for bit, so no other draw is changed.
-void FefwUltrawideRoutes(Tegra::Engines::Maxwell3D& maxwell3d, Tegra::MemoryManager& gpu_memory) {
+// #97: the unit Stats page's radar charts looked shifted towards the middle of the screen. They
+// may be drawn with this same camera after the patch (v1.2) already moved their points into the
+// centred area, so squeezed twice. Test: each kind of draw with this camera is logged once, and
+// EDEN_ULTRAWIDE_ROUTES=0 leaves the camera as the game sets it.
+void FefwUltrawideRoutesNote(Tegra::Engines::Maxwell3D& maxwell3d, bool is_indexed, bool squeezed,
+                             GPUVAddr cb_address) {
+    static std::mutex mutex;
+    static std::vector<std::array<u64, 6>> seen;
+    const auto& regs = maxwell3d.regs;
+    const auto& draw_state = maxwell3d.draw_manager.draw_state;
+    const u64 count = is_indexed ? draw_state.index_buffer.count : draw_state.vertex_buffer.count;
+    const u64 topology = static_cast<u64>(draw_state.topology);
+    const u64 vertex_program = regs.pipelines[1].offset;
+    const u64 fragment_program = regs.pipelines[5].offset;
+    const u64 target = (static_cast<u64>(regs.rt[0].width) << 32) | regs.rt[0].height;
+    const std::array<u64, 6> key{count, topology, vertex_program, fragment_program, target,
+                                 (static_cast<u64>(is_indexed) << 1) | (squeezed ? 1 : 0)};
+    std::scoped_lock lock{mutex};
+    if (seen.size() >= 96 || std::ranges::find(seen, key) != seen.end()) {
+        return;
+    }
+    seen.push_back(key);
+    LOG_INFO(Render_Vulkan,
+             "Ultrawide 1920x1080 camera draw: {} {}, topology {}, vertex program {:#x}, "
+             "fragment program {:#x}, target {}x{}, camera at {:#x}, {}",
+             count, is_indexed ? "indices" : "vertices", topology, vertex_program,
+             fragment_program, regs.rt[0].width, regs.rt[0].height, cb_address,
+             squeezed ? "camera already squeezed" : "camera as the game set it");
+}
+
+void FefwUltrawideRoutes(Tegra::Engines::Maxwell3D& maxwell3d, Tegra::MemoryManager& gpu_memory,
+                         bool is_indexed) {
     if (!Settings::values.fefw_ultrawide_active) {
         return;
     }
+    static const bool squeeze_on = [] {
+        const char* const value = std::getenv("EDEN_ULTRAWIDE_ROUTES");
+        const bool on = !(value && value[0] == '0');
+        if (!on) {
+            LOG_INFO(Render_Vulkan, "Ultrawide: world map routes left as the game draws them "
+                                    "(EDEN_ULTRAWIDE_ROUTES=0)");
+        }
+        return on;
+    }();
     const auto& cb = maxwell3d.state.shader_stages[0].const_buffers[3];
     if (!cb.enabled || cb.address == 0 || cb.size < 128) {
         return;
@@ -194,14 +234,23 @@ void FefwUltrawideRoutes(Tegra::Engines::Maxwell3D& maxwell3d, Tegra::MemoryMana
     constexpr u32 x_scale = 0x3a888889u;   // 2/1920
     constexpr u32 x_offset = 0xbf800000u;  // -1
     constexpr u32 y_scale = 0xbaf2b9d6u;   // -2/1080
-    if (raw[12] != x_scale || raw[13] != 0 || raw[14] != 0 || raw[15] != x_offset ||
-        raw[17] != y_scale) {
-        return;
-    }
     constexpr float squeeze = 2560.0f / 3440.0f;
     const auto scaled = [&](u32 bits) {
         return std::bit_cast<u32>(std::bit_cast<float>(bits) * squeeze);
     };
+    if (raw[17] == y_scale && raw[13] == 0 && raw[14] == 0 && raw[12] == scaled(x_scale) &&
+        raw[15] == scaled(x_offset)) {
+        FefwUltrawideRoutesNote(maxwell3d, is_indexed, true, cb.address);
+        return;
+    }
+    if (raw[12] != x_scale || raw[13] != 0 || raw[14] != 0 || raw[15] != x_offset ||
+        raw[17] != y_scale) {
+        return;
+    }
+    FefwUltrawideRoutesNote(maxwell3d, is_indexed, false, cb.address);
+    if (!squeeze_on) {
+        return;
+    }
     raw[12] = scaled(raw[12]);
     raw[15] = scaled(raw[15]);
     // The combined view-projection that follows has the same x row.
@@ -498,7 +547,7 @@ void RasterizerVulkan::PrepareDraw(bool is_indexed, Func&& draw_func) {
             }
         }
     };
-    FefwUltrawideRoutes(*maxwell3d, *gpu_memory);
+    FefwUltrawideRoutes(*maxwell3d, *gpu_memory, is_indexed);
     FefwSpeakerWiden::Apply(*maxwell3d, *gpu_memory, is_indexed);
     FlushWork();
     BackStats::Mark(BackStats::FlushWork);
