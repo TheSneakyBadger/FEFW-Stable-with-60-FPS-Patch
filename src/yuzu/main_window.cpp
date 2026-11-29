@@ -2829,8 +2829,6 @@ bool MainWindow::BackUpSave(const QString& label) {
     LOG_INFO(Frontend, "Save slots: save backed up as \"{}\"", name.toStdString());
     statusBar()->showMessage(tr("Save backed up: %1").arg(name), 5000);
     ShowToast(tr("Save backed up: %1").arg(name));
-    // A sound as well (#96): the note isn't seen over every full screen mode.
-    QApplication::beep();
     return true;
 }
 
@@ -2840,7 +2838,6 @@ void MainWindow::OnBackUpSave() {
     if (last_save_backup_ms != 0 &&
         QDateTime::currentMSecsSinceEpoch() - last_save_backup_ms < 5000) {
         ShowToast(tr("Save already backed up a moment ago"));
-        QApplication::beep();
         return;
     }
     QString label;
