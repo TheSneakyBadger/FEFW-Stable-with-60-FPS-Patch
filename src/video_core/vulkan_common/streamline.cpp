@@ -9,6 +9,7 @@
 #include <utility>
 #include <array>
 #include <chrono>
+#include <condition_variable>
 #include <mutex>
 #include <cstdlib>
 #include <limits>
@@ -788,6 +789,63 @@ void Marker(sl::PCLMarker marker, const sl::FrameToken& token);
 /// with the vsync timer pacing the game, as before.
 std::atomic<s64> free_frame_wait_ns{0};
 
+// The presenting thread waiting for a free frame (frame generation backed up), and a way for the
+// vsync thread to wait until it has one.
+std::mutex free_frame_mutex;
+std::condition_variable free_frame_cv;
+bool free_frame_waiting = false;
+
+/// With the vsync timer pacing (the default), no Reflex sleep at all: only its markers, for
+/// frame generation and its latency. Reflex's sleep kept holding the game back below its rate
+/// with the card far from busy (#63, many times over, each fix catching one more way), while the
+/// one thing it did that helped was keep frame generation fed where the card had no time to spare
+/// (#82, #90). That is done directly instead: a new game frame doesn't start while the presenting
+/// thread is waiting for a free frame, up to one frame generation period.
+/// EDEN_DLSSG_REFLEX_SLEEP=1: Reflex's sleep and its guards as before.
+void WaitForFreeFrameSlot(s64 period_ns) {
+    static s64 span_start = 0;
+    static u32 span_waits = 0;
+    static s64 span_wait_ns = 0;
+    static s64 span_longest = 0;
+    static u32 span_timeouts = 0;
+    const s64 start = NowNs();
+    bool timed_out = false;
+    bool waited = false;
+    {
+        std::unique_lock lock{free_frame_mutex};
+        if (free_frame_waiting) {
+            waited = true;
+            timed_out = !free_frame_cv.wait_for(lock, std::chrono::nanoseconds(period_ns),
+                                                [] { return !free_frame_waiting; });
+        }
+    }
+    const s64 end = NowNs();
+    if (span_start == 0) {
+        span_start = start;
+    }
+    if (waited) {
+        ++span_waits;
+        span_wait_ns += end - start;
+        span_longest = (std::max)(span_longest, end - start);
+        span_timeouts += timed_out ? 1 : 0;
+    }
+    if (end - span_start >= 10'000'000'000) {
+        if (span_waits > 0) {
+            LOG_INFO(Render_Vulkan,
+                     "Frame generation backed up: the game's frame started later {} times in {} "
+                     "s ({:.1f} ms in all, longest {:.1f} ms, {} at the limit)",
+                     span_waits, (end - span_start) / 1'000'000'000,
+                     static_cast<double>(span_wait_ns) / 1e6,
+                     static_cast<double>(span_longest) / 1e6, span_timeouts);
+        }
+        span_start = end;
+        span_waits = 0;
+        span_wait_ns = 0;
+        span_longest = 0;
+        span_timeouts = 0;
+    }
+}
+
 bool VsyncSleep() {
     std::scoped_lock vsync_lock{vsync_sleep_mutex};
     FrameGenRuntime& fg = GetFrameGen();
@@ -824,6 +882,25 @@ bool VsyncSleep() {
     const s64 period_ns = Settings::FrameGenerationPeriodNs();
     ApplyFrameLimit(fg,
                     static_cast<u32>(period_ns / 1000 / shown * (timer_paces ? 98 : 100) / 100));
+    static const bool reflex_sleeps = [] {
+        const char* const value = std::getenv("EDEN_DLSSG_REFLEX_SLEEP");
+        const bool on = value && value[0] == '1';
+        LOG_INFO(Render_Vulkan, "NVIDIA Reflex sleep: {}",
+                 on ? "on (EDEN_DLSSG_REFLEX_SLEEP=1)"
+                    : "off while the vsync timer paces (markers only, new frames wait for frame "
+                      "generation to have a free frame)");
+        return on;
+    }();
+    if (timer_paces && !reflex_sleeps) {
+        if (skip_left > 0) {
+            --skip_left;
+        } else {
+            WaitForFreeFrameSlot(period_ns);
+        }
+        Marker(sl::PCLMarker::eSimulationStart, *token);
+        vsync_paced_ns.store(NowNs(), std::memory_order_relaxed);
+        return true;
+    }
     // Reflex stuck holding the game back: after a loading screen (game frames 51 ms apart),
     // Reflex kept sleeping the whole 51.5 ms of every vsync for 100 s, the game at 19.4 FPS with
     // the card and CPU nearly idle, until a 100 ms gap made Streamline reset its frame timer
@@ -1158,8 +1235,18 @@ sl::Resource FrameGenResource(const FrameGenImage& image) {
 
 } // Anonymous namespace
 
+void BeginFreeFrameWait() {
+    std::scoped_lock lock{free_frame_mutex};
+    free_frame_waiting = true;
+}
+
 void NoteFreeFrameWait(s64 ns) {
     free_frame_wait_ns.fetch_add(ns, std::memory_order_relaxed);
+    {
+        std::scoped_lock lock{free_frame_mutex};
+        free_frame_waiting = false;
+    }
+    free_frame_cv.notify_all();
 }
 
 void FrameGenSleep(u64 index) {
