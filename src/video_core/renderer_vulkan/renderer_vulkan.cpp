@@ -248,6 +248,9 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
         }
     }
     const auto frame_wait_start = std::chrono::steady_clock::now();
+#ifdef EGLANTINE_STREAMLINE
+    Streamline::BeginFreeFrameWait();
+#endif
     Frame* frame = present_manager.GetRenderFrame();
     // Frame generation's pacing doesn't count time spent here waiting for a free frame.
     const auto frame_waited = std::chrono::steady_clock::now() - frame_wait_start;
@@ -659,6 +662,9 @@ void RendererVulkan::GenerateFsrFrame(Frame* frame, DAddr presented, u32 present
     const size_t made_count = static_cast<size_t>(Settings::values.mfg_multiplier.GetValue()) + 1;
     std::array<Frame*, 3> made{};
     const auto generated_wait_start = std::chrono::steady_clock::now();
+#ifdef EGLANTINE_STREAMLINE
+    Streamline::BeginFreeFrameWait();
+#endif
     for (size_t i = 0; i < made_count; ++i) {
         made[i] = present_manager.GetRenderFrame();
         blit_swapchain.PrepareFrame(device, made[i], layout);

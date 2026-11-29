@@ -134,6 +134,8 @@ void FrameGenSleep(u64 index);
 
 /// Time the presenting thread waited for a free frame (frame generation's queue full): the
 /// Reflex hold guard puts Reflex's sleep back when holding it off makes these waits grow.
+/// The presenting thread starts waiting for a free frame; NoteFreeFrameWait ends the wait.
+void BeginFreeFrameWait();
 void NoteFreeFrameWait(s64 ns);
 
 /// On the GPU thread, just before the frame's tags: the end of its simulation marker (its start is
