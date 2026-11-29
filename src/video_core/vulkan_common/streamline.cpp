@@ -1940,6 +1940,8 @@ NgxParameter* GetNgxParameters() {
 
 void FrameGenSleep(u64 /*index*/) {}
 
+void BeginFreeFrameWait() {}
+
 void NoteFreeFrameWait(s64 /*ns*/) {}
 void FrameGenSimulationEnd(u64 /*index*/) {}
 
