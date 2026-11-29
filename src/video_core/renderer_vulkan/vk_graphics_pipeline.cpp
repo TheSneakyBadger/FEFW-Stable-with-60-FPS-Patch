@@ -91,6 +91,12 @@ void NoteHandleTableBytes(GPUVAddr base, std::span<const u8> bytes) {
 /// out all its queued work (the Saramis hub on an RTX 3060: about 85 ms each, 6 a second at a
 /// 250 ms REFRESH, half the draw thread's time, with the game's threads blocked behind it). Each
 /// use's GPU copy is still checked about a frame later, so the refresh only backs that up.
+/// A table found to differ is waited for, but not for good: one change (a scene switch) kept a
+/// table in the Imperial Capital waited for at every frame, a Finish each time, 5 ms each in a
+/// heavy scene; the game fell to 39-40 FPS with the GPU 96% busy for 90 s until the scene changed
+/// (#63, an RTX 5080 at 4K). While waited for, each real download is still compared, and once it
+/// has come out the same RECOVER times in a row (twice as many each time the table changes again,
+/// up to 32 times), the shortcut is used for it again.
 /// EDEN_SPECULATIVE_HANDLES=0 turns it off.
 class SpeculativeHandleTables {
 public:
@@ -120,18 +126,14 @@ public:
             owner = &buffer_cache.runtime;
         }
         last_tick = tick;
-        if (IsVolatile(addr, size)) {
-            buffer_cache.DownloadMemory(addr, size); // Has changed before: always wait for it
-            ++waited;
-            MaybeReport();
+        if (VolatileTable* const slot = FindVolatile(addr, size)) {
+            WaitAndCheck(buffer_cache, gpu_memory, *slot, gpu_addr, size);
             return;
         }
         Table& table = Find(buffer_cache, addr, size);
         Poll(scheduler, buffer_cache, table);
-        if (IsVolatile(addr, size)) {
-            buffer_cache.DownloadMemory(addr, size); // The check just found a difference
-            ++waited;
-            MaybeReport();
+        if (VolatileTable* const slot = FindVolatile(addr, size)) {
+            WaitAndCheck(buffer_cache, gpu_memory, *slot, gpu_addr, size); // The check found a change
             return;
         }
         const auto now = std::chrono::steady_clock::now();
@@ -169,6 +171,7 @@ public:
 
 private:
     static constexpr u32 STREAK = 32;
+    static constexpr u32 RECOVER = 120;
     static constexpr std::chrono::milliseconds REFRESH{2000};
     static constexpr size_t MAX_PENDING = 16;
     static constexpr u64 MAX_SIZE = 256 * 1024;
@@ -231,32 +234,77 @@ private:
         }
     }
 
-    bool IsVolatile(DAddr addr, u64 size) const {
+    struct VolatileTable;
+
+    VolatileTable* FindSlot(DAddr addr, u64 size) {
         for (u32 index = 0; index < volatile_count; ++index) {
             if (volatile_tables[index].addr == addr && volatile_tables[index].size == size) {
-                return true;
+                return &volatile_tables[index];
             }
         }
-        return false;
+        return nullptr;
     }
 
-    /// From now on the table is always waited for.
+    VolatileTable* FindVolatile(DAddr addr, u64 size) {
+        VolatileTable* const slot = FindSlot(addr, size);
+        return slot != nullptr && slot->waiting ? slot : nullptr;
+    }
+
+    /// Waits for the table, and compares what the GPU wrote with what guest memory had: the same
+    /// RecoverCount(slot) times in a row, it isn't waited for any more.
+    void WaitAndCheck(BufferCache& buffer_cache, Tegra::MemoryManager& gpu_memory,
+                      VolatileTable& slot, GPUVAddr gpu_addr, u64 size) {
+        check_before.resize(size);
+        gpu_memory.ReadBlockUnsafe(gpu_addr, check_before.data(), size);
+        buffer_cache.DownloadMemory(slot.addr, size);
+        check_after.resize(size);
+        gpu_memory.ReadBlockUnsafe(gpu_addr, check_after.data(), size);
+        ++waited;
+        if (check_before != check_after) {
+            slot.same = 0;
+        } else if (++slot.same >= RecoverCount(slot)) {
+            slot.waiting = false;
+            slot.same = 0;
+            ++recovered;
+            if (logged_changes < 64) {
+                ++logged_changes;
+                LOG_INFO(Render_Vulkan,
+                         "Texture-handle table at {:#x} ({} bytes) came out the same {} times in a "
+                         "row: not waited for any more",
+                         slot.addr, size, RecoverCount(slot));
+            }
+        }
+        MaybeReport();
+    }
+
+    static u32 RecoverCount(const VolatileTable& slot) {
+        return RECOVER << (std::min)(slot.changes > 0 ? slot.changes - 1 : 0U, 5U);
+    }
+
+    /// The table is waited for until it comes out the same RecoverCount times in a row.
     void MarkVolatile(BufferCache& buffer_cache, Table& table, const char* found_by) {
         ++mismatched;
         DropPending(buffer_cache, table);
-        if (IsVolatile(table.addr, table.size)) {
+        VolatileTable* slot = FindSlot(table.addr, table.size);
+        if (slot != nullptr && slot->waiting) {
             return;
         }
-        VolatileTable& slot = volatile_tables[volatile_next];
-        slot = {table.addr, table.size};
-        volatile_next = (volatile_next + 1) % volatile_tables.size();
-        volatile_count = (std::min)(volatile_count + 1, static_cast<u32>(volatile_tables.size()));
-        if (logged_changes < 32) {
+        if (slot == nullptr) {
+            slot = &volatile_tables[volatile_next];
+            *slot = {table.addr, table.size};
+            volatile_next = (volatile_next + 1) % volatile_tables.size();
+            volatile_count =
+                (std::min)(volatile_count + 1, static_cast<u32>(volatile_tables.size()));
+        }
+        slot->waiting = true;
+        slot->same = 0;
+        ++slot->changes;
+        if (logged_changes < 64) {
             ++logged_changes;
             LOG_WARNING(Render_Vulkan,
-                        "Texture-handle table at {:#x} ({} bytes) changed (found by {}); waiting "
-                        "for it from now on",
-                        table.addr, table.size, found_by);
+                        "Texture-handle table at {:#x} ({} bytes) changed (found by {}, {} times "
+                        "so far); waiting for it until it comes out the same {} times in a row",
+                        table.addr, table.size, found_by, slot->changes, RecoverCount(*slot));
         }
     }
 
@@ -282,15 +330,19 @@ private:
                 : std::chrono::duration<double>(now - last_report).count();
         LOG_INFO(Render_Vulkan,
                  "Handle tables/s: used without waiting {:.1f}, waited {:.1f}, checked same {:.1f}, "
-                 "differed {:.2f}",
-                 speculated / seconds, waited / seconds, verified / seconds, mismatched / seconds);
-        speculated = waited = verified = mismatched = 0;
+                 "differed {:.2f}, no longer waited for {:.2f}",
+                 speculated / seconds, waited / seconds, verified / seconds, mismatched / seconds,
+                 recovered / seconds);
+        speculated = waited = verified = mismatched = recovered = 0;
         last_report = now;
     }
 
     struct VolatileTable {
         DAddr addr{};
         u64 size{};
+        u32 same{};
+        u32 changes{};
+        bool waiting{};
     };
 
     std::array<Table, 16> tables{};
@@ -305,6 +357,9 @@ private:
     u64 waited{};
     u64 verified{};
     u64 mismatched{};
+    u64 recovered{};
+    std::vector<u8> check_before;
+    std::vector<u8> check_after;
     std::chrono::steady_clock::time_point last_report{};
 };
 
