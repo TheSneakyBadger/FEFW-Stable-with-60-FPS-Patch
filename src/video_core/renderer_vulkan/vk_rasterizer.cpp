@@ -238,31 +238,43 @@ void FefwUltrawideRoutes(Tegra::Engines::Maxwell3D& maxwell3d, Tegra::MemoryMana
     const auto scaled = [&](u32 bits) {
         return std::bit_cast<u32>(std::bit_cast<float>(bits) * squeeze);
     };
-    if (raw[17] == y_scale && raw[13] == 0 && raw[14] == 0 && raw[12] == scaled(x_scale) &&
-        raw[15] == scaled(x_offset)) {
-        FefwUltrawideRoutesNote(maxwell3d, is_indexed, true, cb.address);
+    const bool squeezed = raw[17] == y_scale && raw[13] == 0 && raw[14] == 0 &&
+                          raw[12] == scaled(x_scale) && raw[15] == scaled(x_offset);
+    const bool original = raw[17] == y_scale && raw[13] == 0 && raw[14] == 0 &&
+                          raw[12] == x_scale && raw[15] == x_offset;
+    if (!squeezed && !original) {
         return;
     }
-    if (raw[12] != x_scale || raw[13] != 0 || raw[14] != 0 || raw[15] != x_offset ||
-        raw[17] != y_scale) {
+    FefwUltrawideRoutesNote(maxwell3d, is_indexed, squeezed, cb.address);
+    // The camera's buffer is shared: squeezed once, it stayed squeezed for everything else drawn
+    // with it, which includes the Stats page's radar charts that the patch had already put in the
+    // centred area (#97). Only the route meshes (thousands of indices; the charts are 24, the
+    // full-picture passes 3 or 6) are squeezed now, and the camera is put back for the others.
+    const auto& draw_state = maxwell3d.draw_manager.draw_state;
+    const u32 count = is_indexed ? draw_state.index_buffer.count : draw_state.vertex_buffer.count;
+    const bool want_squeezed = squeeze_on && count >= 1000;
+    if (want_squeezed == squeezed) {
         return;
     }
-    FefwUltrawideRoutesNote(maxwell3d, is_indexed, false, cb.address);
-    if (!squeeze_on) {
-        return;
-    }
-    raw[12] = scaled(raw[12]);
-    raw[15] = scaled(raw[15]);
+    const auto convert = [&](u32 bits) {
+        return want_squeezed ? scaled(bits) : bits;
+    };
+    const u32 from_scale = squeezed ? scaled(x_scale) : x_scale;
+    const u32 from_offset = squeezed ? scaled(x_offset) : x_offset;
+    raw[12] = convert(x_scale);
+    raw[15] = convert(x_offset);
     // The combined view-projection that follows has the same x row.
-    if (raw[28] == x_scale && raw[29] == 0 && raw[30] == 0 && raw[31] == x_offset) {
-        raw[28] = scaled(raw[28]);
-        raw[31] = scaled(raw[31]);
+    if (raw[28] == from_scale && raw[29] == 0 && raw[30] == 0 && raw[31] == from_offset) {
+        raw[28] = convert(x_scale);
+        raw[31] = convert(x_offset);
     }
     gpu_memory.WriteBlock(cb.address, raw.data(), sizeof(raw));
     static bool logged = false;
-    if (!logged) {
+    if (want_squeezed && !logged) {
         logged = true;
-        LOG_INFO(Render_Vulkan, "Ultrawide: fitted the world map routes into the centred 16:9 area");
+        LOG_INFO(Render_Vulkan,
+                 "Ultrawide: fitted the world map routes into the centred 16:9 area ({} {})",
+                 count, is_indexed ? "indices" : "vertices");
     }
 }
 
