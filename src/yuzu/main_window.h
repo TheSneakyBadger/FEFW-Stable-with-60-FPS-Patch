@@ -580,6 +580,9 @@ private:
     u64 SaveSlotsProgramId() const;
     /// A short note shown over the game for a couple of seconds.
     void ShowToast(const QString& text);
+    /// Backs the save up as a new save slot, its name the date and time plus an optional label.
+    bool BackUpSave(const QString& label);
+    qint64 last_save_backup_ms = 0;
     QLabel* toast = nullptr;
     QTimer* toast_timer = nullptr;
     /// #94: set while the whole emulator is closing, so a stuck shutdown quits on its own.

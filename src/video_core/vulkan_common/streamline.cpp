@@ -715,7 +715,10 @@ void Stop() {
     if (!state.started) {
         return;
     }
-    if (state.attached && state.frame_gen_available) {
+    // Any use of Streamline, not only its frame generation: DLSS upscaling alone (with AMD's or
+    // no frame generation) wasn't set up again either, and AMD FSR 3.1 upscaled the next game
+    // while the settings still said NVIDIA DLSS (Discord, v1.7.6.13).
+    if (state.attached) {
         frame_gen_stopped.store(true, std::memory_order_relaxed);
     }
     const sl::Result result = state.api.shutdown();
@@ -1197,9 +1200,10 @@ bool LoadFrameGen() {
         FefwFrameGenHook::timer_paces.store(!(pacer && std::string_view{pacer} == "reflex"),
                                             std::memory_order_relaxed);
         FefwFrameGenHook::vsync_sleep.store(&VsyncSleep, std::memory_order_release);
-        LOG_INFO(Render_Vulkan, "NVIDIA Reflex: sleeping at the game's vsync, paced by {}",
+        LOG_INFO(Render_Vulkan, "NVIDIA Reflex: at the game's vsync, paced by {}",
                  FefwFrameGenHook::timer_paces.load(std::memory_order_relaxed)
-                     ? "the vsync timer"
+                     ? "the vsync timer (Reflex marks frames; whether it sleeps is logged when "
+                       "frame generation starts)"
                      : "Reflex's frame limit");
     }
     return true;
