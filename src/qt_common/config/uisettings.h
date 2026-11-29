@@ -100,6 +100,8 @@ struct Values {
     /// Controls, so the shipped keyboard mapping is no longer switched to a controller.
     Setting<bool> fefw_controller_auto_mapped{linkage, false, "fefw_controller_auto_mapped",
                                               Category::Ui};
+    /// Fortune's Eden: the Back Up Save hotkey (F7) asks for a label for the save slot.
+    Setting<bool> fefw_save_backup_label{linkage, false, "fefw_save_backup_label", Category::Ui};
     Setting<bool> show_filter_bar{linkage, true, "showFilterBar", Category::Ui};
     Setting<bool> show_status_bar{linkage, true, "showStatusBar", Category::Ui};
 

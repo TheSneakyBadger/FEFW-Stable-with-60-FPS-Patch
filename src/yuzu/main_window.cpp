@@ -2137,7 +2137,7 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
     FileSys::FefwButtonIcons::SetFaceButtons(fefw_icons_at_boot.faces);
 
 #ifdef EGLANTINE_STREAMLINE
-    // NVIDIA's Streamline can't be set up again once its frame generation has run in this process
+    // NVIDIA's Streamline can't be set up again once it has run in this process
     // (it throws an exception on the next game's device, and AMD's upscaler and frame generation
     // would run instead): a game that uses NVIDIA DLSS starts in a new Fortune's Eden.
     const bool wants_nvidia =
@@ -2697,13 +2697,17 @@ std::filesystem::path SaveSlotsDir(u64 program_id) {
            fmt::format("{:016X}", program_id);
 }
 
-std::filesystem::path NewSaveSlotPath(u64 program_id, std::string_view suffix) {
+/// A slot's folder from its name (which can have any characters in its label).
+std::filesystem::path SlotPath(u64 program_id, const QString& name) {
+    return SaveSlotsDir(program_id) / std::filesystem::path{name.toStdU16String()};
+}
+
+std::filesystem::path NewSaveSlotPath(u64 program_id, const QString& suffix) {
     const QString stamp =
         QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH-mm-ss"));
-    const auto base = SaveSlotsDir(program_id);
-    std::filesystem::path path = base / (stamp.toStdString() + std::string{suffix});
+    std::filesystem::path path = SlotPath(program_id, stamp + suffix);
     for (int n = 2; std::filesystem::exists(path); ++n) {
-        path = base / fmt::format("{}{} ({})", stamp.toStdString(), suffix, n);
+        path = SlotPath(program_id, QStringLiteral("%1%2 (%3)").arg(stamp, suffix).arg(n));
     }
     return path;
 }
@@ -2745,6 +2749,26 @@ std::vector<std::filesystem::path> ListSaveSlots(u64 program_id) {
     std::ranges::sort(found, std::greater<>{});
     return found;
 }
+
+/// A label as it can go in a folder name: no characters Windows doesn't allow, trimmed, at most
+/// 60 characters; " - label" to add to the date and time, or nothing.
+QString SlotLabelSuffix(const QString& label) {
+    QString clean;
+    for (const QChar c : label) {
+        if (c.unicode() < 32 || QStringLiteral("\\/:*?\"<>|").contains(c)) {
+            continue;
+        }
+        clean.append(c);
+    }
+    clean = clean.simplified().left(60);
+    while (clean.endsWith(QLatin1Char('.')) || clean.endsWith(QLatin1Char(' '))) {
+        clean.chop(1);
+    }
+    return clean.isEmpty() ? QString{} : QStringLiteral(" - ") + clean;
+}
+
+/// A slot's date and time (the start of its name: "yyyy-MM-dd HH-mm-ss").
+constexpr qsizetype SlotStampLength = 19;
 } // Anonymous namespace
 
 u64 MainWindow::SaveSlotsProgramId() const {
@@ -2785,25 +2809,51 @@ void MainWindow::ShowToast(const QString& text) {
     toast_timer->start(2500);
 }
 
-void MainWindow::OnBackUpSave() {
+bool MainWindow::BackUpSave(const QString& label) {
     const u64 program_id = SaveSlotsProgramId();
     const auto save_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::SaveDir);
     const auto folder = FindExistingSaveFolder(save_dir, program_id);
     if (!folder) {
         statusBar()->showMessage(tr("No save to back up yet"), 5000);
         ShowToast(tr("No save to back up yet"));
-        return;
+        return false;
     }
-    const auto slot = NewSaveSlotPath(program_id, "");
+    const auto slot = NewSaveSlotPath(program_id, SlotLabelSuffix(label));
     if (!CopyIntoSlot(*folder, slot, save_dir)) {
         statusBar()->showMessage(tr("Could not back up the save (see the log)"), 8000);
         ShowToast(tr("Could not back up the save"));
-        return;
+        return false;
     }
-    const QString name = QString::fromStdString(Common::FS::PathToUTF8String(slot.filename()));
+    last_save_backup_ms = QDateTime::currentMSecsSinceEpoch();
+    const QString name = QString::fromStdU16String(slot.filename().u16string());
     LOG_INFO(Frontend, "Save slots: save backed up as \"{}\"", name.toStdString());
     statusBar()->showMessage(tr("Save backed up: %1").arg(name), 5000);
-    ShowToast(tr("Save backed up"));
+    ShowToast(tr("Save backed up: %1").arg(name));
+    // A sound as well (#96): the note isn't seen over every full screen mode.
+    QApplication::beep();
+    return true;
+}
+
+void MainWindow::OnBackUpSave() {
+    // Pressed again within a few seconds (#96: no sign it had worked, so pressed again): no
+    // second copy of the same save.
+    if (last_save_backup_ms != 0 &&
+        QDateTime::currentMSecsSinceEpoch() - last_save_backup_ms < 5000) {
+        ShowToast(tr("Save already backed up a moment ago"));
+        QApplication::beep();
+        return;
+    }
+    QString label;
+    if (UISettings::values.fefw_save_backup_label.GetValue()) {
+        bool ok = false;
+        label = QInputDialog::getText(this, tr("Back Up Save"),
+                                      tr("Label for this save slot (optional):"),
+                                      QLineEdit::Normal, QString{}, &ok);
+        if (!ok) {
+            return;
+        }
+    }
+    BackUpSave(label);
 }
 
 void MainWindow::OnSaveSlots() {
@@ -2815,7 +2865,8 @@ void MainWindow::OnSaveSlots() {
     dialog.resize(520, 420);
     auto* layout = new QVBoxLayout(&dialog);
     auto* info = new QLabel(
-        tr("Copies of your save, newest first. F7 makes one, also while playing.\n"
+        tr("Copies of your save, newest first. F7 makes one, also while playing; Label adds a "
+           "note to a slot's name.\n"
            "Restoring replaces your current save (a copy of it is made first), and only works "
            "while no game is running."),
         &dialog);
@@ -2826,29 +2877,36 @@ void MainWindow::OnSaveSlots() {
     auto* buttons = new QHBoxLayout();
     auto* back_up = new QPushButton(tr("Back Up Now"), &dialog);
     auto* restore = new QPushButton(tr("Restore"), &dialog);
+    auto* rename = new QPushButton(tr("Label..."), &dialog);
     auto* remove = new QPushButton(tr("Delete"), &dialog);
     auto* open = new QPushButton(tr("Open Folder"), &dialog);
     auto* close = new QPushButton(tr("Close"), &dialog);
-    for (auto* button : {back_up, restore, remove, open}) {
+    for (auto* button : {back_up, restore, rename, remove, open}) {
         buttons->addWidget(button);
     }
     buttons->addStretch();
     buttons->addWidget(close);
     layout->addLayout(buttons);
+    auto* ask_label = new QCheckBox(tr("Ask for a label when F7 backs up the save"), &dialog);
+    ask_label->setChecked(UISettings::values.fefw_save_backup_label.GetValue());
+    layout->addWidget(ask_label);
+    connect(ask_label, &QCheckBox::toggled, &dialog,
+            [](bool checked) { UISettings::values.fefw_save_backup_label.SetValue(checked); });
 
     const auto refresh = [list, program_id] {
         list->clear();
         for (const auto& slot : ListSaveSlots(program_id)) {
-            list->addItem(QString::fromStdString(Common::FS::PathToUTF8String(slot.filename())));
+            list->addItem(QString::fromStdU16String(slot.filename().u16string()));
         }
         if (list->count() > 0) {
             list->setCurrentRow(0);
         }
     };
-    const auto update_buttons = [this, list, restore, remove] {
+    const auto update_buttons = [this, list, restore, rename, remove] {
         const bool selected = list->currentItem() != nullptr;
         restore->setEnabled(selected && !emulation_running);
         restore->setToolTip(emulation_running ? tr("Stop the game first") : QString{});
+        rename->setEnabled(selected);
         remove->setEnabled(selected);
     };
     connect(list, &QListWidget::currentRowChanged, &dialog, update_buttons);
@@ -2856,9 +2914,61 @@ void MainWindow::OnSaveSlots() {
     update_buttons();
 
     connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
-    connect(back_up, &QPushButton::clicked, &dialog, [this, refresh, update_buttons] {
-        OnBackUpSave();
+    connect(back_up, &QPushButton::clicked, &dialog, [this, &dialog, refresh, update_buttons] {
+        bool ok = false;
+        const QString label =
+            QInputDialog::getText(&dialog, tr("Back Up Save"),
+                                  tr("Label for this save slot (optional):"), QLineEdit::Normal,
+                                  QString{}, &ok);
+        if (!ok) {
+            return;
+        }
+        BackUpSave(label);
         refresh();
+        update_buttons();
+    });
+    connect(rename, &QPushButton::clicked, &dialog, [&dialog, list, program_id, refresh,
+                                                     update_buttons] {
+        if (list->currentItem() == nullptr) {
+            return;
+        }
+        const QString name = list->currentItem()->text();
+        const QString stamp = name.left(SlotStampLength);
+        const QString old_label = name.mid(SlotStampLength).startsWith(QStringLiteral(" - "))
+                                      ? name.mid(SlotStampLength + 3)
+                                      : name.mid(SlotStampLength).trimmed();
+        bool ok = false;
+        const QString label = QInputDialog::getText(
+            &dialog, tr("Label Save Slot"), tr("Label for \"%1\" (empty: none):").arg(stamp),
+            QLineEdit::Normal, old_label, &ok);
+        if (!ok) {
+            return;
+        }
+        const QString new_name = stamp + SlotLabelSuffix(label);
+        if (new_name == name) {
+            return;
+        }
+        std::error_code ec;
+        if (fs::exists(SlotPath(program_id, new_name), ec)) {
+            QMessageBox::warning(&dialog, tr("Label Save Slot"),
+                                 tr("A save slot with that name already exists."));
+            return;
+        }
+        fs::rename(SlotPath(program_id, name), SlotPath(program_id, new_name), ec);
+        if (ec) {
+            QMessageBox::warning(&dialog, tr("Label Save Slot"),
+                                 tr("Could not rename the save slot: %1")
+                                     .arg(QString::fromStdString(ec.message())));
+            return;
+        }
+        LOG_INFO(Frontend, "Save slots: \"{}\" renamed to \"{}\"", name.toStdString(),
+                 new_name.toStdString());
+        refresh();
+        for (int row = 0; row < list->count(); ++row) {
+            if (list->item(row)->text() == new_name) {
+                list->setCurrentRow(row);
+            }
+        }
         update_buttons();
     });
     connect(open, &QPushButton::clicked, &dialog, [program_id] {
@@ -2879,7 +2989,7 @@ void MainWindow::OnSaveSlots() {
             return;
         }
         std::error_code ec;
-        fs::remove_all(SaveSlotsDir(program_id) / name.toStdString(), ec);
+        fs::remove_all(SlotPath(program_id, name), ec);
         LOG_INFO(Frontend, "Save slots: \"{}\" deleted", name.toStdString());
         refresh();
         update_buttons();
@@ -2890,7 +3000,7 @@ void MainWindow::OnSaveSlots() {
             return;
         }
         const QString name = list->currentItem()->text();
-        const fs::path slot = SaveSlotsDir(program_id) / name.toStdString();
+        const fs::path slot = SlotPath(program_id, name);
         const auto save_dir = Common::FS::GetEdenPath(Common::FS::EdenPath::SaveDir);
         std::optional<fs::path> target = FindExistingSaveFolder(save_dir, program_id);
         if (!target) {
@@ -2915,7 +3025,7 @@ void MainWindow::OnSaveSlots() {
         }
         std::error_code ec;
         if (FindExistingSaveFolder(save_dir, program_id) &&
-            !CopyIntoSlot(*target, NewSaveSlotPath(program_id, " (before restore)"), save_dir)) {
+            !CopyIntoSlot(*target, NewSaveSlotPath(program_id, QStringLiteral(" (before restore)")), save_dir)) {
             QMessageBox::warning(&dialog, tr("Restore Save"),
                                  tr("Could not keep a copy of your current save, so nothing was "
                                     "changed (see the log)."));
