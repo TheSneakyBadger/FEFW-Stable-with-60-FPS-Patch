@@ -1,4 +1,4 @@
-# One-off: once the v1.7.6.14 Linux build (linux-build b03fb44) is on the test-builds branch, put
+# One-off: once the v1.7.6.14 Linux build (linux-build 96d6062) is on the test-builds branch, put
 # it on the v1.7.6.14 release as Fortunes-Eden-linux-x86_64.tar.gz and Fortunes-Eden-x86_64.AppImage.
 name: Upload v1.7.6.14 Linux assets
 on:
@@ -19,7 +19,7 @@ jobs:
           # one commit. Cloning the last 30 test builds (~100 MB each) took minutes per look.
           for i in $(seq 1 280); do
             commit=$(gh api "repos/${{ github.repository }}/commits?sha=test-builds&per_page=30" \
-                       --jq '.[] | select(.commit.message | contains("Fortunes-Eden-v1.7.6.14-linux-x86_64-b03fb44")) | .sha' \
+                       --jq '.[] | select(.commit.message | contains("Fortunes-Eden-v1.7.6.14-linux-x86_64-96d6062")) | .sha' \
                        2>/dev/null | head -1 || true)
             if [ -n "$commit" ]; then
               rm -rf tb && git init -q tb
@@ -34,7 +34,7 @@ jobs:
           test -d tb || { echo "The v1.7.6.14 Linux build never arrived"; exit 1; }
           cd tb
           mkdir x && tar -xzf Fortunes-Eden-linux-x86_64.tar.gz -C x
-          cp x/Fortunes-Eden-v1.7.6.14-linux-x86_64-b03fb44/Fortunes-Eden.AppImage ../Fortunes-Eden-x86_64.AppImage
+          cp x/Fortunes-Eden-v1.7.6.14-linux-x86_64-96d6062/Fortunes-Eden.AppImage ../Fortunes-Eden-x86_64.AppImage
           cp Fortunes-Eden-linux-x86_64.tar.gz ..
           cd ..
           sha256sum Fortunes-Eden-linux-x86_64.tar.gz Fortunes-Eden-x86_64.AppImage
