@@ -1,5 +1,19 @@
 # Changelog
 
+## v1.7.6.14
+
+Fewer slowdowns with NVIDIA DLSS frame generation and in heavy scenes, and save slots can have labels.
+
+- **No more long slowdowns to about 40 FPS in heavy scenes** ([#63](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/63)). The game rewrites some of its texture lists on the GPU every frame; Fortune's Eden normally uses its own copy without waiting. After a list changed once (often at a scene change), it was waited for at every frame for the rest of the session, which in a heavy scene held the game at about 40 FPS with the GPU looking fully busy. Now it's only waited for until it has stayed the same for a couple of seconds. Thanks to Sunzong236 for the logs and testing.
+- **NVIDIA DLSS frame generation no longer holds the game back.** NVIDIA Reflex now only marks frames for frame generation; its sleep is gone. The sleep could keep the game below 60 with the GPU far from busy, for example after a long pause, and each fix for that only caught one more case. Instead, a new frame waits only while frame generation has no free frame to work with.
+- **Save slot labels** ([#96](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/96)). In **Emulation → Save Slots**, **Label…** adds a note to a slot's name, **Back Up Now** asks for one, and a checkbox makes F7 ask too. The note after F7 shows the slot's name, and pressing F7 again within 5 seconds no longer makes a second copy. Thanks to wikid24 for the ideas.
+- **NVIDIA DLSS stays on after stopping and starting a game.** With DLSS upscaling but AMD or no frame generation, the next game quietly used AMD FSR while the settings still said DLSS. It now restarts Fortune's Eden for the next game, as it already did with DLSS frame generation. Thanks to mbay16 for the report.
+- **New option: Switch 2 texture detail** (Graphics → Advanced, off by default). With an upscaler drawing the scene bigger than the game does, textures keep more detail at a distance than on the console. Turned on, they use the Switch 2's detail levels, so small details such as the red highlights in characters' eyes fade with distance as they do on the console.
+- Built with v1.7.6.5's speed profile.
+- The compiled-code list that comes with Fortune's Eden has the newest entries from testing.
+
+Everything else is as in [v1.7.6.13](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/releases/tag/v1.7.6.13).
+
 ## v1.7.6.13
 
 Home screen fixes: loose game files get the logo, your chosen copy is remembered, and a game folder can be removed.
