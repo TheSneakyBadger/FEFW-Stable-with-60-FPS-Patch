@@ -607,14 +607,20 @@ void TextureCache<P>::TickFrame() {
                 // budget, cleaned up faster from 85% of that.
                 const u64 others = usage > total_used_memory ? usage - total_used_memory : 0;
                 const u64 room = budget / 10 * 9 > others ? budget / 10 * 9 - others : 0;
-                // Within 256 MiB of the levels set at start counts as room enough: the budget
+                // Within 512 MiB of the levels set at start counts as room enough: the budget
                 // moved a few MiB either side of them every few minutes on a 12 GB card, and
-                // each move was logged.
-                const u64 critical = room + 256_MiB >= base_critical_memory
+                // each move was logged; on a 16 GB card it went 260 MiB under, back and forth
+                // every few seconds, with 3 GB of it still free (#63).
+                const u64 critical = room + 512_MiB >= base_critical_memory
                                          ? base_critical_memory
                                          : std::clamp<u64>(room, 1_GiB, base_critical_memory);
-                const u64 expected =
-                    std::clamp<u64>(room / 100 * 85, 768_MiB, base_expected_memory);
+                // The faster cleanup starts as far below the hard level as at start: at 85% of
+                // the room it started 1 GB lower for a budget 260 MiB lower, and cleanups came
+                // every 15 s instead of every few minutes (#63).
+                const u64 start_gap = base_critical_memory - base_expected_memory;
+                const u64 expected = std::clamp<u64>(
+                    critical > start_gap + 768_MiB ? critical - start_gap : 768_MiB, 768_MiB,
+                    base_expected_memory);
                 const bool limited = critical < base_critical_memory;
                 const bool moved = critical + 256_MiB < critical_memory ||
                                    critical > critical_memory + 256_MiB;
