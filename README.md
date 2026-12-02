@@ -23,8 +23,9 @@ A portable, ready-to-play build of the Eden emulator for Windows (and Linux), ma
 
 It builds on Duck912's Fortune's Weave fork (eden-ns2-fe) and xDarkWindx's eden-fefw 1.12.
 
-## What's new in v1.7.6 (to v1.7.6.14)
+## What's new in v1.7.6 (to v1.7.6.15)
 
+- **Long sessions no longer get slower and choppier, and the ultrawide Stats page charts are fixed** (v1.7.6.15, [#97](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/97)).
 - **No more long slowdowns to about 40 FPS in heavy scenes, NVIDIA DLSS frame generation no longer holds the game back, and save slot labels** (v1.7.6.14, [#63](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/63), [#96](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/96)).
 - **Home screen: loose game files get the logo, your chosen copy is remembered, and a game folder can be removed** (v1.7.6.13).
 - **F6 restart works with NVIDIA DLSS, closing no longer hangs, and save slots** (v1.7.6.12, [#95](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/95), [#94](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/94), [#96](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/96)): F7 backs up your save, Emulation → Save Slots restores it.

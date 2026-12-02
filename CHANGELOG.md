@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.7.6.15
+
+Long sessions no longer get slower and choppier, and the Stats page charts are back in their circles in ultrawide.
+
+- **Long sessions stay smooth.** After an hour or two, especially after many battles, the game could drop to around 45–50 FPS with stutters until Fortune's Eden was restarted. Whenever the game read memory that a texture had ever been on, it waited its turn to check with the texture cache, and that memory only ever grew, from about 1.6 GB to 4.6 GB in under 20 minutes of battles. It now only checks where the graphics card actually drew, which is very little of it. Thanks to umachwan for the report and log, and to Sunzong236 for testing this fix.
+- **Ultrawide: the radar charts on a unit's Stats page are in their circles again** ([#97](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/97)). Our fix for the world map routes ([#87](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/87)) adjusted a camera the game shares with many other things, and the ultrawide patch had already moved the charts, so they were moved twice. Only the route lines are adjusted now. Thanks to AJCazz901 for the report.
+- **Fewer texture cleanups when other programs use some video memory** ([#63](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/63)). With a browser, Discord or a recorder using about 1.5 GB of the card, cleanups started 1 GB sooner than they needed to and came every 15 seconds or so, adding to stutters at scene changes. Now a small drop changes nothing, and a bigger one lowers the limits only by as much as the budget fell. Thanks to Sunzong236 for spotting it.
+- Built with v1.7.6.5's speed profile.
+- The compiled-code list that comes with Fortune's Eden has the newest entries from testing.
+
+Everything else is as in [v1.7.6.14](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/releases/tag/v1.7.6.14).
+
 ## v1.7.6.14
 
 Fewer slowdowns with NVIDIA DLSS frame generation and in heavy scenes, and save slots can have labels.
