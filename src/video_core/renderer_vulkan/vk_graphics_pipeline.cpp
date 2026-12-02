@@ -260,6 +260,7 @@ private:
         check_after.resize(size);
         gpu_memory.ReadBlockUnsafe(gpu_addr, check_after.data(), size);
         ++waited;
+        NoteWait(slot, size);
         if (check_before != check_after) {
             slot.same = 0;
         } else if (++slot.same >= RecoverCount(slot)) {
@@ -275,6 +276,52 @@ private:
             }
         }
         MaybeReport();
+    }
+
+    /// Test 113a (#63): while a table is waited for, how often it really changed, how many bytes
+    /// and where, every 10 s (always logged, up to 120 reports).
+    void NoteWait(const VolatileTable& slot, u64 size) {
+        ++diag_waits;
+        if (check_before != check_after) {
+            ++diag_changed;
+            u64 first = size;
+            u64 last = 0;
+            u64 count = 0;
+            for (u64 i = 0; i < size; ++i) {
+                if (check_before[i] != check_after[i]) {
+                    first = (std::min)(first, i);
+                    last = i;
+                    ++count;
+                }
+            }
+            diag_bytes += count;
+            diag_first = (std::min)(diag_first, first);
+            diag_last = (std::max)(diag_last, last);
+        }
+        const auto now = std::chrono::steady_clock::now();
+        if (diag_start.time_since_epoch().count() == 0) {
+            diag_start = now;
+        }
+        if (now - diag_start < std::chrono::seconds{10} || diag_reports >= 120) {
+            return;
+        }
+        ++diag_reports;
+        if (diag_changed == 0) {
+            LOG_INFO(Render_Vulkan,
+                     "Texture-handle table at {:#x}: waited {} times in 10 s, the same each time "
+                     "({} in a row so far)",
+                     slot.addr, diag_waits, slot.same);
+        } else {
+            LOG_INFO(Render_Vulkan,
+                     "Texture-handle table at {:#x}: waited {} times in 10 s, changed {} times "
+                     "({:.1f} bytes each on average, from byte {} to {} of {})",
+                     slot.addr, diag_waits, diag_changed,
+                     static_cast<double>(diag_bytes) / static_cast<double>(diag_changed),
+                     diag_first, diag_last, size);
+        }
+        diag_start = now;
+        diag_waits = diag_changed = diag_bytes = diag_last = 0;
+        diag_first = ~u64{0};
     }
 
     static u32 RecoverCount(const VolatileTable& slot) {
@@ -358,6 +405,13 @@ private:
     u64 verified{};
     u64 mismatched{};
     u64 recovered{};
+    u64 diag_waits{};
+    u64 diag_changed{};
+    u64 diag_bytes{};
+    u64 diag_first{~u64{0}};
+    u64 diag_last{};
+    u32 diag_reports{};
+    std::chrono::steady_clock::time_point diag_start{};
     std::vector<u8> check_before;
     std::vector<u8> check_after;
     std::chrono::steady_clock::time_point last_report{};
