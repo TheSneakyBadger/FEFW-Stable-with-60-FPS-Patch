@@ -249,11 +249,14 @@ void FefwUltrawideRoutes(Tegra::Engines::Maxwell3D& maxwell3d, Tegra::MemoryMana
     FefwUltrawideRoutesNote(maxwell3d, is_indexed, squeezed, cb.address);
     // The camera's buffer is shared: squeezed once, it stayed squeezed for everything else drawn
     // with it, which includes the Stats page's radar charts that the patch had already put in the
-    // centred area (#97). Only the route meshes (thousands of indices; the charts are 24, the
-    // full-picture passes 3 or 6) are squeezed now, and the camera is put back for the others.
+    // centred area (#97). Only the route meshes are squeezed, and the camera is put back for the
+    // others: the charts are 24 indices and the full-picture passes 3 or 6. The world map's road
+    // network is thousands of indices, but a carriage route drawn on top of it is a short mesh of
+    // a few dozen to a few hundred, which a 1000 limit left stretched (#87), so every draw past 24
+    // is squeezed.
     const auto& draw_state = maxwell3d.draw_manager.draw_state;
     const u32 count = is_indexed ? draw_state.index_buffer.count : draw_state.vertex_buffer.count;
-    const bool want_squeezed = squeeze_on && count >= 1000;
+    const bool want_squeezed = squeeze_on && count > 24;
     if (want_squeezed == squeezed) {
         return;
     }
