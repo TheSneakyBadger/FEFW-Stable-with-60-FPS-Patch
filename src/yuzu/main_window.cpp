@@ -18,6 +18,7 @@
 #include <boost/algorithm/string/split.hpp>
 #include "common/fefw_external_caps.h"
 #include "common/fefw_version.h"
+#include "common/fefw_hang_dump.h"
 #include "common/fs/path_util.h"
 #include "common/settings.h"
 #include "common/settings_enums.h"
@@ -2403,7 +2404,18 @@ void MainWindow::OnEmulationStopped() {
         // for 20 seconds quits on its own: the box below could stay hidden behind the closing
         // window, and players had to end the process by hand. The game's saves are written by
         // then; a stuck shutdown never got further anyway.
+        // #100: a stopping game that hangs leaves a dump of every thread's stack (no game
+        // memory) in the log folder, to show what the GPU threads are stuck on.
+        const auto dump_hang = [] {
+            const std::string dump = Common::FefwHangDump::Write(
+                "shutdown", Common::FS::GetEdenPathString(Common::FS::EdenPath::LogDir));
+            if (!dump.empty()) {
+                LOG_CRITICAL(Frontend, "Stopping the game hangs: thread stacks written to {}",
+                             dump);
+            }
+        };
         if (closing_emulator && !QtCommon::emu_thread->wait(QDeadlineTimer(20'000))) {
+            dump_hang();
             LOG_CRITICAL(Frontend,
                          "Emulation thread did not stop within 20 seconds of closing, quitting");
             config->SaveAllValues();
@@ -2415,6 +2427,7 @@ void MainWindow::OnEmulationStopped() {
         }
         while (!QtCommon::emu_thread->wait(QDeadlineTimer(10'000))) {
             LOG_ERROR(Frontend, "Emulation thread has not stopped after 10 seconds");
+            dump_hang();
             QMessageBox box(QMessageBox::Warning, tr("Closing software"),
                             tr("The game is taking a long time to close.\n\n"
                                "You can keep waiting, or quit the emulator now. Quitting now "

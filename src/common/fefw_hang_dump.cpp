@@ -19,11 +19,15 @@
 
 namespace Common::FefwHangDump {
 
-std::string Write([[maybe_unused]] const char* reason) {
+std::string Write([[maybe_unused]] const char* reason,
+                  [[maybe_unused]] const std::string& fallback_dir) {
 #ifdef _WIN32
     static std::atomic<bool> written{false};
-    const char* const dir = std::getenv("EDEN_HANG_DUMP_DIR");
-    if (dir == nullptr || dir[0] == '\0' || written.exchange(true)) {
+    const char* dir = std::getenv("EDEN_HANG_DUMP_DIR");
+    if (dir == nullptr || dir[0] == '\0') {
+        dir = fallback_dir.empty() ? nullptr : fallback_dir.c_str();
+    }
+    if (dir == nullptr || written.exchange(true)) {
         return {};
     }
     std::string path = std::string{dir} + "\\fortunes-eden-hang-" +
