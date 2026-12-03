@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.7.6.16
+
+Carriage routes fit the ultrawide world map, and a stuck stop now leaves a file that shows why.
+
+- **Ultrawide: carriage routes on the world map now line up with the roads** ([#87](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/87)). Only the large road network was fitted into the centred 16:9 area, so a carriage route drawn on top of it still stretched across the full width. Thanks to Chaoscontrol for the report.
+- **When stopping the game hangs, Fortune's Eden writes a file that shows why** ([#100](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/100)). If stopping the game (F5) or closing Fortune's Eden hasn't finished after 10 seconds, `fortunes-eden-hang-<number>.dmp` is written to `user\log`. It holds only each thread's call stack, none of the game's memory or saves. If this happens to you, please attach it with `eden_log.txt` to #100. Thanks to xiaobaihe12306 for the report.
+- **More detail in the log about the heavy-scene slowdown** ([#63](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/63)): while the game is waiting on a texture table, the log says how that table changes, every 10 seconds.
+- Built with v1.7.6.5's speed profile.
+- The compiled-code list that comes with Fortune's Eden has the newest entries from testing.
+
+Everything else is as in [v1.7.6.15](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/releases/tag/v1.7.6.15).
+
 ## v1.7.6.15
 
 Long sessions no longer get slower and choppier, and the Stats page charts are back in their circles in ultrawide.
