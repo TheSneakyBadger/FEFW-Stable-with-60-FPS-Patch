@@ -15,9 +15,11 @@
 #include <limits>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -389,10 +391,19 @@ std::vector<std::string> MissingFrameGenFiles() {
     return missing;
 }
 
+// Set when NVIDIA's own shutdown of Streamline never returned (#100): it may still be running on
+// its own thread, so Streamline isn't started again until Fortune's Eden is restarted.
+static std::atomic<bool> shutdown_stuck{false};
+
 bool Start() {
     State& state = GetState();
     if (state.started) {
         return true;
+    }
+    if (shutdown_stuck.load(std::memory_order_relaxed)) {
+        LOG_WARNING(Render_Vulkan, "NVIDIA Streamline not started: its last shutdown never "
+                                   "finished, so DLSS is off until Fortune's Eden is restarted");
+        return false;
     }
     const bool dlss_wanted = Settings::values.upscaler.GetValue() == Settings::Upscaler::NvidiaDlss;
     const bool frame_gen_wanted =
@@ -714,10 +725,40 @@ void Stop() {
     if (state.attached) {
         frame_gen_stopped.store(true, std::memory_order_relaxed);
     }
-    const sl::Result result = state.api.shutdown();
+    // NVIDIA's shutdown can hang for good inside the driver (nvapi64_impl.dll, #100), which left
+    // stopping the game stuck. It runs on its own thread now, and after 5 s stopping goes on
+    // without it; the thread is left to finish or to end with Fortune's Eden.
+    struct Shutdown {
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool done{};
+        sl::Result result{};
+    };
+    const auto shutdown = std::make_shared<Shutdown>();
+    std::thread([shutdown, api_shutdown = state.api.shutdown] {
+        const sl::Result result = api_shutdown();
+        {
+            const std::scoped_lock lock{shutdown->mutex};
+            shutdown->result = result;
+            shutdown->done = true;
+        }
+        shutdown->cv.notify_all();
+    }).detach();
+    std::unique_lock lock{shutdown->mutex};
+    const bool done = shutdown->cv.wait_for(lock, std::chrono::seconds{5},
+                                            [&shutdown] { return shutdown->done; });
     state.started = false;
     state.attached = false;
-    LOG_INFO(Render_Vulkan, "NVIDIA Streamline stopped (result {})", static_cast<int>(result));
+    if (done) {
+        LOG_INFO(Render_Vulkan, "NVIDIA Streamline stopped (result {})",
+                 static_cast<int>(shutdown->result));
+    } else {
+        shutdown_stuck.store(true, std::memory_order_relaxed);
+        LOG_CRITICAL(Render_Vulkan,
+                     "NVIDIA Streamline's shutdown hasn't returned after 5 s (it's stuck in "
+                     "NVIDIA's driver); stopping the game without it. DLSS stays off until "
+                     "Fortune's Eden is restarted");
+    }
 }
 
 const Api& GetApi() {
