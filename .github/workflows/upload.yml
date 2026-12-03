@@ -1,0 +1,56 @@
+# One-off: once the v1.7.6.16 Linux build (linux-build 6fb667d) is on the test-builds branch, put
+# it on the v1.7.6.16 release as Fortunes-Eden-linux-x86_64.tar.gz and Fortunes-Eden-x86_64.AppImage.
+name: Upload v1.7.6.16 Linux assets
+on:
+  push:
+    branches: [release-assets-v1.7.6.16-linux]
+permissions:
+  contents: write
+jobs:
+  upload:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - name: Wait for the v1.7.6.16 Linux build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Find the build's commit through the API (names only, no downloads), then fetch just that
+          # one commit. Cloning the last 30 test builds (~100 MB each) took minutes per look.
+          for i in $(seq 1 280); do
+            commit=$(gh api "repos/${{ github.repository }}/commits?sha=test-builds&per_page=30" \
+                       --jq '.[] | select(.commit.message | contains("Fortunes-Eden-v1.7.6.16-linux-x86_64-6fb667d")) | .sha' \
+                       2>/dev/null | head -1 || true)
+            if [ -n "$commit" ]; then
+              rm -rf tb && git init -q tb
+              if git -C tb fetch -q --depth=1 "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" "$commit" &&
+                 git -C tb checkout -q FETCH_HEAD; then
+                break
+              fi
+              rm -rf tb
+            fi
+            sleep 60
+          done
+          test -d tb || { echo "The v1.7.6.16 Linux build never arrived"; exit 1; }
+          cd tb
+          mkdir x && tar -xzf Fortunes-Eden-linux-x86_64.tar.gz -C x
+          cp x/Fortunes-Eden-v1.7.6.16-linux-x86_64-6fb667d/Fortunes-Eden.AppImage ../Fortunes-Eden-x86_64.AppImage
+          cp Fortunes-Eden-linux-x86_64.tar.gz ..
+          cd ..
+          sha256sum Fortunes-Eden-linux-x86_64.tar.gz Fortunes-Eden-x86_64.AppImage
+          # The FSR 4 provider should be inside the AppImage now (#89).
+          chmod +x Fortunes-Eden-x86_64.AppImage
+          (mkdir chk && cd chk && ../Fortunes-Eden-x86_64.AppImage --appimage-extract >/dev/null 2>&1 || true)
+          find chk -maxdepth 3 -name 'amd_fidelityfx_upscaler_vk.so' -print || true
+          rm -rf chk
+      - name: Wait for the v1.7.6.16 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 120); do gh release view v1.7.6.16 -R "${{ github.repository }}" >/dev/null 2>&1 && exit 0; sleep 60; done; exit 1
+      - name: Upload to the v1.7.6.16 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload v1.7.6.16 Fortunes-Eden-linux-x86_64.tar.gz Fortunes-Eden-x86_64.AppImage --clobber -R "${{ github.repository }}"
+          gh release view v1.7.6.16 -R "${{ github.repository }}" --json assets --jq '.assets[] | "\(.name) \(.size)"'
