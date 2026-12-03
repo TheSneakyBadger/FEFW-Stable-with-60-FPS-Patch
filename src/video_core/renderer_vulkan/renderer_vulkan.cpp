@@ -207,9 +207,12 @@ try
 }
 
 RendererVulkan::~RendererVulkan() {
+    LOG_INFO(Render_Vulkan, "GPU teardown: started");
     gpu_report.reset();
+    LOG_INFO(Render_Vulkan, "GPU teardown: GPU report stopped");
     scheduler.RegisterOnSubmit([] {});
     void(device.GetLogical().WaitIdle());
+    LOG_INFO(Render_Vulkan, "GPU teardown: GPU idle");
 }
 
 void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebuffers) {

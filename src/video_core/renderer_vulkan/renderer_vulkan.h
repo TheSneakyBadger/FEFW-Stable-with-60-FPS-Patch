@@ -14,6 +14,7 @@
 #include <variant>
 
 #include "common/dynamic_library.h"
+#include "common/logging.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 #include "video_core/renderer_base.h"
 #ifdef HAS_LSFG
@@ -95,6 +96,16 @@ private:
     Tegra::MaxwellDeviceMemoryManager& device_memory;
     Tegra::GPU& gpu;
 
+    /// #100: logs as the renderer's parts are destroyed (members go in reverse order, so each
+    /// marker logs right after the member declared below it), to show where a stuck stop is.
+    struct TeardownStep {
+        const char* done;
+        ~TeardownStep() {
+            LOG_INFO(Render_Vulkan, "GPU teardown: {}", done);
+        }
+    };
+
+    TeardownStep step_library{"Vulkan library released"};
     std::shared_ptr<Common::DynamicLibrary> library;
     vk::InstanceDispatch dld;
 #ifdef EGLANTINE_STREAMLINE
@@ -102,21 +113,28 @@ private:
 #endif
 
     // Keep original handles for compatibility with existing code
+    TeardownStep step_instance{"Vulkan instance destroyed"};
     vk::Instance instance;
 
     vk::DebugUtilsMessenger debug_messenger;
 
+    TeardownStep step_surface{"window surface destroyed"};
     vk::SurfaceKHR surface;
 
+    TeardownStep step_device{"Vulkan device destroyed"};
     Device device;
     MemoryAllocator memory_allocator;
     StateTracker state_tracker;
+    TeardownStep step_scheduler{"scheduler stopped"};
     Scheduler scheduler;
+    TeardownStep step_swapchain{"swapchain destroyed"};
     Swapchain swapchain;
+    TeardownStep step_present{"present thread stopped"};
     PresentManager present_manager;
     BlitScreen blit_swapchain;
     BlitScreen blit_capture;
     BlitScreen blit_applet;
+    TeardownStep step_rasterizer{"rasterizer destroyed"};
     RasterizerVulkan rasterizer;
 #ifdef HAS_LSFG
     FrameGen frame_gen;

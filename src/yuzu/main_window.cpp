@@ -10,10 +10,15 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <boost/algorithm/string/split.hpp>
 #include "common/fefw_external_caps.h"
@@ -2406,12 +2411,34 @@ void MainWindow::OnEmulationStopped() {
         // then; a stuck shutdown never got further anyway.
         // #100: a stopping game that hangs leaves a dump of every thread's stack (no game
         // memory) in the log folder, to show what the GPU threads are stuck on.
+        // It's written on its own thread: Windows' dump writer itself can block behind the stuck
+        // thread (a player got an empty file and a frozen window), so after 5 s this goes on.
         const auto dump_hang = [] {
-            const std::string dump = Common::FefwHangDump::Write(
-                "shutdown", Common::FS::GetEdenPathString(Common::FS::EdenPath::LogDir));
-            if (!dump.empty()) {
+            struct Result {
+                std::mutex mutex;
+                std::condition_variable cv;
+                bool done{};
+                std::string path;
+            };
+            const auto result = std::make_shared<Result>();
+            std::thread([result] {
+                std::string path = Common::FefwHangDump::Write(
+                    "shutdown", Common::FS::GetEdenPathString(Common::FS::EdenPath::LogDir));
+                {
+                    const std::scoped_lock lock{result->mutex};
+                    result->path = std::move(path);
+                    result->done = true;
+                }
+                result->cv.notify_all();
+            }).detach();
+            std::unique_lock lock{result->mutex};
+            if (!result->cv.wait_for(lock, std::chrono::seconds{5},
+                                     [&result] { return result->done; })) {
+                LOG_CRITICAL(Frontend, "Stopping the game hangs, and writing the thread stacks "
+                                       "hasn't finished after 5 s");
+            } else if (!result->path.empty()) {
                 LOG_CRITICAL(Frontend, "Stopping the game hangs: thread stacks written to {}",
-                             dump);
+                             result->path);
             }
         };
         if (closing_emulator && !QtCommon::emu_thread->wait(QDeadlineTimer(20'000))) {
