@@ -828,12 +828,14 @@ void Device::DisableShaderFloat16() {
 Device::~Device() {
 #ifdef EGLANTINE_STREAMLINE
     if (streamline_attached) {
+        LOG_INFO(Render_Vulkan, "GPU teardown: stopping NVIDIA Streamline");
         Streamline::Stop();
     }
 #endif
     SaveStaticPipelineCache();
     ShutdownGPULogging();
     vmaDestroyAllocator(allocator);
+    LOG_INFO(Render_Vulkan, "GPU teardown: memory allocator destroyed, destroying the device");
 }
 
 void Device::LoadStaticPipelineCache() {
