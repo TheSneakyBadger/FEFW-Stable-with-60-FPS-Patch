@@ -243,6 +243,12 @@ private:
 
     ::Common::unordered_map<ComputePipelineCacheKey, std::unique_ptr<ComputePipeline>> compute_cache;
     ::Common::unordered_map<GraphicsPipelineCacheKey, std::unique_ptr<GraphicsPipeline>> graphics_cache;
+    /// #100: times the release of the graphics pipelines at shutdown (destroyed right before
+    /// graphics_cache, after every member declared below, so nothing changes in the order).
+    struct ReleaseTimer {
+        ::Common::unordered_map<GraphicsPipelineCacheKey, std::unique_ptr<GraphicsPipeline>>& cache;
+        ~ReleaseTimer();
+    } graphics_release_timer{graphics_cache};
 
     ShaderPools main_pools;
 

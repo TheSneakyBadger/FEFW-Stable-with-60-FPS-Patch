@@ -669,6 +669,16 @@ PipelineCache::PipelineCache(Tegra::MaxwellDeviceMemoryManager& device_memory_,
         device.SupportsTransformFeedbackProvokingVertexPreservation();
 }
 
+PipelineCache::ReleaseTimer::~ReleaseTimer() {
+    const size_t count = cache.size();
+    const auto start = std::chrono::steady_clock::now();
+    cache.clear();
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - start)
+                        .count();
+    LOG_INFO(Render_Vulkan, "GPU teardown: {} graphics pipelines released in {} ms", count, ms);
+}
+
 PipelineCache::~PipelineCache() {
     if (use_vulkan_pipeline_cache && !vulkan_pipeline_cache_filename.empty()) {
         SerializeVulkanPipelineCache(vulkan_pipeline_cache_filename, vulkan_pipeline_cache,
