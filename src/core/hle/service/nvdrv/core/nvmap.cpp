@@ -5,7 +5,10 @@
 // SPDX-FileCopyrightText: 2022 Skyline Team and Contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <chrono>
 #include <functional>
+#include <mutex>
+#include <thread>
 
 #include "common/alignment.h"
 #include "common/assert.h"
@@ -208,17 +211,49 @@ DAddr NvMap::PinHandle(NvMap::Handle::Id handle, bool low_area_pin) {
             handle_description->in_heap = true;
         } else {
             size_t aligned_up = Common::AlignUp(map_size, BIG_PAGE_SIZE);
+            bool warned = false;
             while ((address = smmu.Allocate(aligned_up)) == 0) {
-                // Free handles until the allocation succeeds
-                std::scoped_lock queueLock(unmap_queue_lock);
-                if (auto freeHandleDesc{unmap_queue.front()}) {
-                    // Handles in the unmap queue are guaranteed not to be pinned so don't bother
-                    // checking if they are before unmapping
-                    std::scoped_lock freeLock(freeHandleDesc->mutex);
-                    if (handle_description->d_address)
+                // Free unpinned handles, oldest first, until the allocation succeeds.
+                // Fortune's Eden: this tested the handle being pinned (never mapped here) instead
+                // of the queued one, so nothing was freed and the loop spun on "Ran out of SMMU
+                // address space!" (#101); front() of an empty queue was undefined.
+                bool freed = false;
+                {
+                    std::scoped_lock queueLock(unmap_queue_lock);
+                    for (auto it = unmap_queue.begin(); it != unmap_queue.end();) {
+                        // Copy: UnmapHandle erases this entry
+                        const std::shared_ptr<Handle> freeHandleDesc = *it;
+                        if (freeHandleDesc.get() == handle_description.get()) {
+                            ++it;
+                            continue;
+                        }
+                        // A handle being pinned on another thread holds its mutex and waits for
+                        // the queue lock: skip it rather than deadlock.
+                        std::unique_lock freeLock(freeHandleDesc->mutex, std::try_to_lock);
+                        if (!freeLock.owns_lock()) {
+                            ++it;
+                            continue;
+                        }
+                        if (!freeHandleDesc->d_address) {
+                            freeHandleDesc->unmap_queue_entry.reset();
+                            it = unmap_queue.erase(it);
+                            continue;
+                        }
+                        const bool frees_smmu = !freeHandleDesc->in_heap;
                         UnmapHandle(*freeHandleDesc);
-                } else {
-                    LOG_CRITICAL(Service_NVDRV, "Ran out of SMMU address space!");
+                        if (frees_smmu) {
+                            freed = true;
+                            break;
+                        }
+                        it = unmap_queue.begin();
+                    }
+                }
+                if (!freed) {
+                    if (!warned) {
+                        LOG_CRITICAL(Service_NVDRV, "Ran out of SMMU address space!");
+                        warned = true;
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 }
             }
 

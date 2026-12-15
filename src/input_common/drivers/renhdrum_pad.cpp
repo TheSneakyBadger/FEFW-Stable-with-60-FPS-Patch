@@ -336,6 +336,10 @@ struct RenHDrumPad::Impl {
     // Direct mode triggers: the fine vibration of each side, and what was last sent
     std::array<std::uint16_t, 2> trigger_target{};
     std::array<std::uint16_t, 2> trigger_sent{};
+    // Keep-alive: RenHDrum 0.6.1+ stops a side after 1 s without a new sample, and the game only
+    // sends changes, so a held rumble is sent again from Tick (the last sample of each side)
+    std::array<Common::Input::VibrationStatus, 2> last_status{};
+    std::array<std::int64_t, 2> last_push_us{};
 
     // Steam Controller (2026) grips: own DSP so no DualSense branch (`dsp`) ever sees this pad.
     // It reuses bt_hid / bt_thread / bt_running / bt_dsp_mutex below (a pad is never both).
@@ -351,6 +355,47 @@ struct RenHDrumPad::Impl {
     bool bt_unsupported{};
     bool bt_starting{};
     std::int64_t bt_next_us{};
+
+    /// Sends the last sample of a side again when it is still vibrating and nothing new came for
+    /// KeepAliveUs (RenHDrum's silence watchdog is 1 s). A stop is a zero, so it is never resent.
+    /// Caller holds the mutex.
+    void KeepAlive(std::int64_t now_us) {
+        constexpr std::int64_t KeepAliveUs = 400'000;
+        const auto& u = user;
+        const auto& api = Api();
+        for (std::size_t side = 0; side < 2; ++side) {
+            const auto& s = last_status[side];
+            if ((s.low_amplitude <= 0.0f && s.high_amplitude <= 0.0f) ||
+                now_us - last_push_us[side] < KeepAliveUs) {
+                continue;
+            }
+            last_push_us[side] = now_us;
+            const bool is_right = side == 1;
+            const float low = ShapeAmplitude(s.low_amplitude, u);
+            const float high = ShapeAmplitude(s.high_amplitude, u);
+            if (xbox) {
+                if (u.hd_enabled && u.xbox_enabled && !u.xbox_direct) {
+                    api.xbox_push_half_sample(xbox, now_us, is_right, low, s.low_frequency, high,
+                                              s.high_frequency);
+                }
+            } else if (engine) {
+                if (u.hd_enabled) {
+                    api.engine_push_half_sample(engine, now_us, is_right, low, s.low_frequency,
+                                                high, s.high_frequency);
+                }
+            } else if (steam_dsp) {
+                if (u.hd_enabled) {
+                    api.dsp_set_half_target(steam_dsp, is_right, low, s.low_frequency, high,
+                                            s.high_frequency);
+                }
+            } else if (dsp) {
+                if (u.hd_enabled && u.dualsense_enabled) {
+                    api.dsp_set_half_target(dsp, is_right, low, s.low_frequency, high,
+                                            s.high_frequency);
+                }
+            }
+        }
+    }
 
     /// Engine settings from the user's choices (Ryuhdr 0.2.6's recommended mode by default).
     /// Caller holds the mutex.
@@ -1173,6 +1218,8 @@ bool RenHDrumPad::Vibrate(std::int64_t now_us, bool is_right,
         const auto& u = impl->user;
         const auto& api = Api();
         ApplyNx2Mode(api);
+        impl->last_status[is_right ? 1 : 0] = status;
+        impl->last_push_us[is_right ? 1 : 0] = now_us;
         if (impl->xbox && u.hd_enabled && u.xbox_enabled && u.xbox_direct) {
             // Both halves share one pad: each motor follows the stronger side
             const std::size_t side = is_right ? 1 : 0;
@@ -1354,6 +1401,7 @@ void RenHDrumPad::Tick(std::int64_t now_us) {
             impl->bt_starting = true;
             restart_bt = true;
         }
+        impl->KeepAlive(now_us);
         send = impl->engine && Api().engine_tick(impl->engine, now_us, packet.data()) == 1;
         if (impl->kick_until_us != 0 && now_us >= impl->kick_until_us) {
             impl->kick_until_us = 0;

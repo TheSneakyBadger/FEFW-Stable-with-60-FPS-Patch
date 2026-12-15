@@ -487,9 +487,11 @@ if (ENABLE_RENHDRUM AND RENHDRUM_DOWNLOAD AND WIN32 AND NOT ARCHITECTURE_x86_64)
     message(WARNING "RENHDRUM_DOWNLOAD: the prebuilt renhdrum.dll is x64 only; skipped for this architecture")
 endif()
 if (ENABLE_RENHDRUM AND RENHDRUM_DOWNLOAD AND WIN32 AND ARCHITECTURE_x86_64)
-    # Fortune's Eden: 0.4.0 (renhdrum_set_nx2_mode, the Switch 2 rumble Mode Fortune's Weave
-    # sends). The DLL is checked against the release's SHA256SUMS.txt.
-    set(RENHDRUM_VERSION 0.4.0)
+    # Fortune's Eden: 0.8.0 (renhdrum_set_nx2_mode, the Switch 2 rumble Mode Fortune's Weave
+    # sends; 0.7.1/0.8.0 match the console's Switch 2 curve on Pro Controller and Xbox pads).
+    # The DLL is checked against the release's SHA256SUMS.txt. 0.6.1+ stops a side after 1 s
+    # without a sample: renhdrum_pad.cpp resends a held rumble (KeepAlive).
+    set(RENHDRUM_VERSION 0.8.0)
     set(RENHDRUM_DIR "${CMAKE_BINARY_DIR}/renhdrum/${RENHDRUM_VERSION}")
     set(RENHDRUM_DLL "${RENHDRUM_DIR}/renhdrum.dll")
     set(RENHDRUM_URL "https://github.com/trzz1214/RenHDrum/releases/download/v${RENHDRUM_VERSION}")
