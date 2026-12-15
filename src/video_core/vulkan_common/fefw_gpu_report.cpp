@@ -4,11 +4,13 @@
 #include "video_core/vulkan_common/fefw_gpu_report.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -22,6 +24,8 @@
 #ifdef _WIN32
 #include <windows.h>
 #include <dxgi1_4.h>
+#include <pdh.h>
+#include <vector>
 #else
 #include <dlfcn.h>
 #endif
@@ -164,6 +168,132 @@ IDXGIAdapter3* OpenAdapter(std::string_view model) {
 }
 #endif
 
+#ifdef _WIN32
+/// How busy the card is from Windows' own GPU counters (what Task Manager shows), for cards
+/// without NVML (AMD, Intel). The engine that's busiest across every program, like Task Manager.
+/// pdh.dll is loaded at run time; one sample a second, on this report's own thread.
+class WindowsGpuBusy {
+public:
+    explicit WindowsGpuBusy(IDXGIAdapter3* adapter) {
+        DXGI_ADAPTER_DESC1 desc{};
+        if (adapter == nullptr || FAILED(adapter->GetDesc1(&desc))) {
+            return;
+        }
+        luid = fmt::format("luid_0x{:08x}_0x{:08x}_",
+                           static_cast<u32>(desc.AdapterLuid.HighPart),
+                           static_cast<u32>(desc.AdapterLuid.LowPart));
+        library = LoadLibraryExW(L"pdh.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if (library == nullptr) {
+            return;
+        }
+        const auto load = [&](auto& function, const char* name) {
+            function = reinterpret_cast<std::remove_reference_t<decltype(function)>>(
+                GetProcAddress(library, name));
+            return function != nullptr;
+        };
+        if (!load(open_query, "PdhOpenQueryW") || !load(add_counter, "PdhAddEnglishCounterW") ||
+            !load(collect, "PdhCollectQueryData") ||
+            !load(get_array, "PdhGetFormattedCounterArrayW") ||
+            !load(close_query, "PdhCloseQuery") || open_query(nullptr, 0, &query) != ERROR_SUCCESS) {
+            FreeLibrary(library);
+            library = nullptr;
+            return;
+        }
+        if (add_counter(query, L"\\GPU Engine(*)\\Utilization Percentage", 0, &counter) !=
+            ERROR_SUCCESS) {
+            close_query(query);
+            FreeLibrary(library);
+            library = nullptr;
+            return;
+        }
+        collect(query); // The first sample only sets the starting point.
+    }
+
+    ~WindowsGpuBusy() {
+        if (library != nullptr) {
+            close_query(query);
+            FreeLibrary(library);
+        }
+    }
+
+    bool Available() const {
+        return library != nullptr;
+    }
+
+    /// Percent busy since the last call, or -1 when there's no reading.
+    int Sample() {
+        if (library == nullptr || collect(query) != ERROR_SUCCESS) {
+            return -1;
+        }
+        DWORD size = 0;
+        DWORD count = 0;
+        if (get_array(counter, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, &size, &count, nullptr) !=
+                static_cast<PDH_STATUS>(PDH_MORE_DATA) ||
+            size == 0) {
+            return -1;
+        }
+        buffer.resize(size);
+        auto* const items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer.data());
+        if (get_array(counter, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100, &size, &count, items) !=
+            ERROR_SUCCESS) {
+            return -1;
+        }
+        // Instances look like pid_1234_luid_0x00000000_0x0000abcd_phys_0_eng_3_engtype_3D: add
+        // up each engine of this card over every program, then take the busiest engine.
+        engines.clear();
+        for (DWORD i = 0; i < count; ++i) {
+            if (items[i].FmtValue.CStatus != ERROR_SUCCESS || items[i].szName == nullptr) {
+                continue;
+            }
+            std::string name;
+            for (const wchar_t* c = items[i].szName; *c != 0; ++c) {
+                name += static_cast<char>(*c < 128 ? std::tolower(static_cast<int>(*c)) : '?');
+            }
+            const std::size_t at = name.find(luid);
+            if (at == std::string::npos) {
+                continue;
+            }
+            const std::string engine = name.substr(at + luid.size());
+            auto it = std::find_if(engines.begin(), engines.end(),
+                                   [&](const auto& entry) { return entry.first == engine; });
+            if (it == engines.end()) {
+                engines.emplace_back(engine, 0.0);
+                it = std::prev(engines.end());
+            }
+            it->second += items[i].FmtValue.doubleValue;
+        }
+        if (engines.empty()) {
+            return -1;
+        }
+        double busiest = 0.0;
+        for (const auto& entry : engines) {
+            busiest = (std::max)(busiest, entry.second);
+        }
+        return static_cast<int>((std::min)(busiest, 100.0) + 0.5);
+    }
+
+private:
+    using OpenQuery = PDH_STATUS(WINAPI*)(LPCWSTR, DWORD_PTR, PDH_HQUERY*);
+    using AddCounter = PDH_STATUS(WINAPI*)(PDH_HQUERY, LPCWSTR, DWORD_PTR, PDH_HCOUNTER*);
+    using Collect = PDH_STATUS(WINAPI*)(PDH_HQUERY);
+    using GetArray = PDH_STATUS(WINAPI*)(PDH_HCOUNTER, DWORD, LPDWORD, LPDWORD,
+                                         PPDH_FMT_COUNTERVALUE_ITEM_W);
+    using CloseQuery = PDH_STATUS(WINAPI*)(PDH_HQUERY);
+
+    std::string luid;
+    HMODULE library{};
+    OpenQuery open_query{};
+    AddCounter add_counter{};
+    Collect collect{};
+    GetArray get_array{};
+    CloseQuery close_query{};
+    PDH_HQUERY query{};
+    PDH_HCOUNTER counter{};
+    std::vector<unsigned char> buffer;
+    std::vector<std::pair<std::string, double>> engines;
+};
+#endif
+
 bool Enabled() {
     const char* const value = std::getenv("EDEN_GPU_REPORT");
     return !(value && value[0] == '0');
@@ -179,6 +309,20 @@ void Run(std::stop_token token, const Vulkan::Device& device) {
     }
 #ifdef _WIN32
     IDXGIAdapter3* const adapter = OpenAdapter(model);
+    // Without NVML (AMD, Intel), Windows' GPU counters give how busy the card is.
+    // EDEN_GPU_REPORT_WINDOWS=1 reads them alongside NVML too, to compare the two.
+    const char* const windows_env = std::getenv("EDEN_GPU_REPORT_WINDOWS");
+    const bool want_windows = !has_nvml || (windows_env != nullptr && windows_env[0] == '1');
+    std::optional<WindowsGpuBusy> windows_busy;
+    if (want_windows) {
+        windows_busy.emplace(adapter);
+        if (!windows_busy->Available()) {
+            windows_busy.reset();
+        }
+    }
+    u32 windows_samples = 0;
+    u64 windows_sum = 0;
+    u32 windows_min = 100;
 #endif
     std::mutex mutex;
     std::condition_variable_any wake;
@@ -224,11 +368,30 @@ void Run(std::stop_token token, const Vulkan::Device& device) {
                 }
             }
         }
+#ifdef _WIN32
+        if (windows_busy) {
+            const int busy = windows_busy->Sample();
+            if (busy >= 0) {
+                ++windows_samples;
+                windows_sum += static_cast<u32>(busy);
+                windows_min = (std::min)(windows_min, static_cast<u32>(busy));
+            }
+        }
+#endif
         if (++second < 10) {
             continue;
         }
         second = 0;
         std::string card;
+#ifdef _WIN32
+        if (windows_samples != 0) {
+            card = fmt::format("busy {}% on average (lowest {}%, Windows' GPU counters); ",
+                               windows_sum / windows_samples, windows_min);
+        }
+        windows_samples = 0;
+        windows_sum = 0;
+        windows_min = 100;
+#endif
         if (samples != 0) {
             std::string reasons;
             for (std::size_t i = 0; i < std::size(HELD_BACK); ++i) {
@@ -239,7 +402,7 @@ void Run(std::stop_token token, const Vulkan::Device& device) {
             }
             nvmlMemory_t memory{};
             const bool has_memory = nvml.GetMemory(nvml.device, &memory) == 0;
-            card = fmt::format(
+            card += fmt::format(
                 "busy {}% on average (lowest {}%), clock {} MHz on average (lowest {}, highest "
                 "possible {}), up to {} C, {} W; clock held back by: {}; {}",
                 busy_sum / samples, busy_min, clock_sum / samples, clock_min, max_clock,

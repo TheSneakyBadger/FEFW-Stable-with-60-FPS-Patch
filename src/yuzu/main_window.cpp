@@ -1500,9 +1500,10 @@ void MainWindow::InitializeHotkeys() {
             ToggleFullscreen();
         }
     });
-    connect_shortcut(QStringLiteral("Change Adapting Filter"), &MainWindow::OnToggleAdaptingFilter);
+    // Fortune's Eden: no "Change Adapting Filter" (F8) or "Change GPU Mode" (F9) hotkeys. Both
+    // settings are hidden, and F9 (or Home+R on a controller) next to the save keys switched GPU
+    // mode to Accurate mid-game, which drops Fortune's Weave to about 15 FPS until a restart (#63).
     connect_shortcut(QStringLiteral("Change Docked Mode"), &MainWindow::OnToggleDockedMode);
-    connect_shortcut(QStringLiteral("Change GPU Mode"), &MainWindow::OnToggleGpuAccuracy);
     connect_shortcut(QStringLiteral("Audio Mute/Unmute"), &MainWindow::OnMute);
     // Fortune's Eden: no volume hotkeys (the volume is always 100%); mute still works.
 
