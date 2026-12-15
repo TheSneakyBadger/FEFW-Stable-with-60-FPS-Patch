@@ -1,5 +1,29 @@
 # Changelog
 
+## v1.7.6.17
+
+Long sessions with lots of battles no longer end in a crash, HD Rumble feels closer to the console, and stopping the game is safer.
+
+- **No more slowdown and crash after long sessions with lots of battles** ([#101](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/101)). When the emulated graphics memory space filled up, the code meant to free the buffers the game had finished with checked the wrong buffer. So it freed nothing and retried forever, flooding the log with "Ran out of SMMU address space!" until the game crashed. It now frees them and carries on. The same bug is in Eden, Eglantine and Lichii. Thanks to neku-46 for the report and log.
+- **HD Rumble: RenHDrum 0.8.0.** Pro Controllers and Xbox pads have a new rumble curve for Switch 2 games, closer to the console, and small rumbles are clear again. A held rumble is now sent again while it lasts, so it doesn't stop after a second.
+- **Stopping the game** ([#100](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/100)):
+  - If NVIDIA's DLSS (Streamline) shutdown never returns, stopping carries on after 5 seconds instead of hanging.
+  - The "taking a long time" window no longer freezes while the hang file is written.
+  - The log shows each step of closing down the graphics, including how long releasing the graphics pipelines takes.
+  - Thanks to xiaobaihe12306 for all the testing.
+- **Graphics fixes from Lichii and Eglantine:**
+  - Two shader bit-field instructions (BFI and BFE) handle fields that run past bit 31.
+  - A 64-bit wrapping shift (SHF.W) no longer shifts one bit short.
+  - Clearing only some colour channels no longer wipes the depth and stencil buffers.
+  - A page-table range ending exactly on a boundary no longer touches one entry too many.
+  - The first launch after updating can take a little longer while the graphics driver rebuilds its saved shaders.
+- **AMD and Intel cards:** the 10-second GPU report in the log now includes how busy the GPU is, from Windows' own counters.
+- F8 and F9 no longer change hidden settings in the middle of a game ([#63](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/63)).
+- Built with v1.7.6.5's speed profile.
+- The compiled-code list that comes with Fortune's Eden has the newest entries from testing.
+
+Everything else is as in [v1.7.6.16](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/releases/tag/v1.7.6.16).
+
 ## v1.7.6.16
 
 Carriage routes fit the ultrawide world map, and a stuck stop now leaves a file that shows why.
