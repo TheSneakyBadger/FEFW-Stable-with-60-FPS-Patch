@@ -25,6 +25,10 @@
 #include <windows.h>
 #include <dxgi1_4.h>
 #include <pdh.h>
+#include <pdhmsg.h>
+#ifndef PDH_MORE_DATA
+#define PDH_MORE_DATA ((DWORD)0x800007D2L)
+#endif
 #include <vector>
 #else
 #include <dlfcn.h>
