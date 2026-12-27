@@ -23,8 +23,9 @@ A portable, ready-to-play build of the Eden emulator for Windows (and Linux), ma
 
 It builds on Duck912's Fortune's Weave fork (eden-ns2-fe) and xDarkWindx's eden-fefw 1.12.
 
-## What's new in v1.7.6 (to v1.7.6.17)
+## What's new in v1.7.6 (to v1.7.6.18)
 
+- **Less processor work in busy scenes, and a crash leaves a file that says why** (v1.7.6.18, [#99](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/99), [#102](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/102)).
 - **No more crash after long sessions with lots of battles, HD Rumble closer to the console, and safer stopping** (v1.7.6.17, [#101](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/101), [#100](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/100)).
 - **Ultrawide carriage routes fit the world map, and a stuck stop leaves a file that shows why** (v1.7.6.16, [#87](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/87), [#100](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/100)).
 - **Long sessions no longer get slower and choppier, and the ultrawide Stats page charts are fixed** (v1.7.6.15, [#97](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/97)).
