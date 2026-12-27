@@ -225,8 +225,7 @@ private:
     void SwitchEngine(Tegra::Engines::EngineInterface* engine);
 
     void BackLoop(std::stop_token stop_token);
-    /// `words`: how many words from `entry` on are published and lie before the ring's end.
-    size_t Execute(const u64* entry, size_t words);
+    size_t Execute(const u64* entry);
 
     Core::System* system{};
     std::vector<std::function<void()>> on_stop;
