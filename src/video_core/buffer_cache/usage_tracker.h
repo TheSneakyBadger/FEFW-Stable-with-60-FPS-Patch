@@ -29,6 +29,7 @@ public:
 
     void Reset() noexcept {
         recent.fill(NO_RANGE);
+        filled.fill(PageRange{});
         // Only the pages tracked since the last reset can be set.
         if (dirty_begin < dirty_end) {
             std::fill(pages.begin() + dirty_begin, pages.begin() + dirty_end, 0ULL);
@@ -57,9 +58,7 @@ public:
         if (page == page_end) {
             return;
         }
-        for (size_t i = page + 1; i < page_end; i++) {
-            pages[i] = ~u64{0};
-        }
+        FillPages(page + 1, page_end);
         const size_t offset_end = offset + size;
         const size_t offset_end_page_aligned = Common::AlignDown(offset_end, BUFFER_PAGE_BYTES);
         TrackPage(page_end, offset_end_page_aligned, offset_end - offset_end_page_aligned);
@@ -85,6 +84,44 @@ public:
     }
 
 private:
+    struct PageRange {
+        size_t begin{};
+        size_t end{};
+    };
+
+    /// Marks [begin, end) as used whole. Compute jobs and draws bind windows of up to 8 MiB into
+    /// one memory pool, each at its own offset, so nearly all of a window's pages are marked
+    /// already (#99: 11 windows a job, 2048 pages each). `filled` remembers runs of pages known to
+    /// be used whole; only the pages outside one are written. Nothing unmarks pages but Reset.
+    void FillPages(size_t begin, size_t end) noexcept {
+        if (begin >= end) {
+            return;
+        }
+        size_t smallest = 0;
+        for (size_t slot = 0; slot < filled.size(); ++slot) {
+            PageRange& run = filled[slot];
+            if (run.begin < run.end && begin <= run.end && run.begin <= end) {
+                // Overlaps or touches the run: write what sticks out of it, and grow it.
+                if (begin < run.begin) {
+                    std::fill(pages.begin() + begin, pages.begin() + run.begin, ~u64{0});
+                    run.begin = begin;
+                }
+                if (end > run.end) {
+                    std::fill(pages.begin() + run.end, pages.begin() + end, ~u64{0});
+                    run.end = end;
+                }
+                return;
+            }
+            if (run.end - run.begin < filled[smallest].end - filled[smallest].begin) {
+                smallest = slot;
+            }
+        }
+        std::fill(pages.begin() + begin, pages.begin() + end, ~u64{0});
+        if (end - begin > filled[smallest].end - filled[smallest].begin) {
+            filled[smallest] = PageRange{begin, end};
+        }
+    }
+
     void TrackPage(u64 page, u64 offset, u64 size) noexcept {
         const size_t offset_in_page = offset % BUFFER_PAGE_BYTES;
         const size_t first_bit = offset_in_page >> BUFFER_BYTES_PER_BITSHIFT;
@@ -118,6 +155,7 @@ private:
         return ranges;
     }();
     size_t recent_next{};
+    std::array<PageRange, 4> filled{};
     size_t dirty_begin{(std::numeric_limits<size_t>::max)()};
     size_t dirty_end{};
 };
