@@ -26,6 +26,8 @@
 #endif
 
 #include "main_window.h"
+#include "common/fefw_crash_report.h"
+#include "common/fs/path_util.h"
 #include "fefw_restart.h"
 #include "video_core/fefw_texture_scan.h"
 
@@ -218,6 +220,9 @@ int main(int argc, char* argv[]) {
     // Qt changes the locale and causes issues in float conversion using std::to_string() when
     // generating shaders
     setlocale(LC_ALL, "C");
+
+    // A crash leaves what went wrong and where in the log folder (#102: the log alone stops short).
+    Common::FefwCrashReport::Install(Common::FS::GetEdenPath(Common::FS::EdenPath::LogDir));
 
     int result = 0;
     {

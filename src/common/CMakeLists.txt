@@ -87,6 +87,8 @@ add_library(
     fefw_external_caps.h
     fefw_frame_gen_hook.h
     fefw_hidden_settings.h
+    fefw_crash_report.cpp
+    fefw_crash_report.h
     fefw_hang_dump.cpp
     fefw_hang_dump.h
     fefw_scene_load.h
