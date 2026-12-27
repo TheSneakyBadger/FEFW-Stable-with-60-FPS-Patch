@@ -40,6 +40,15 @@ struct RangeSet<AddressType>::RangeSetImpl {
     void Add(AddressType base_address, size_t size) {
         AddressType end_address = base_address + static_cast<AddressType>(size);
         IntervalType interval{base_address, end_address};
+        // Already inside one range (a storage buffer written again): neither the set nor the
+        // filter, whose pages stay marked while the set has a range there, would change (#99).
+        if (base_address < end_address) {
+            const auto it = m_ranges_set.lower_bound(interval);
+            if (it != m_ranges_set.end() && it->lower() <= base_address &&
+                it->upper() >= end_address) {
+                return;
+            }
+        }
         m_ranges_set.add(interval);
         if (m_filter) {
             m_filter->MarkRange(static_cast<u64>(base_address), static_cast<u64>(size));
