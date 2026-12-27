@@ -153,6 +153,43 @@ void Report() {
                  "data written by macros {:.0f}/s in {:.0f} runs/s",
                  top, per_s(d.cb_macro_writes), per_s(d.cb_macro_runs));
     }
+    if (d.comp_dispatches != 0) {
+        static constexpr std::array<const char*, ComputeSpanCount> COMPUTE_NAMES{
+            "flush work", "flush caching", "pipeline", "lock wait", "bind", "images",
+            "find buffers", "uniform buffers", "storage buffers", "record", "tail"};
+        const u64 n = d.comp_dispatches;
+        std::string text;
+        for (u32 span = 0; span < ComputeSpanCount; ++span) {
+            text += fmt::format("{}{} {:.0f}", span != 0 ? ", " : "", COMPUTE_NAMES[span],
+                                avg(d.comp[span], n) / ticks_per_us * 1000.0);
+        }
+        LOG_INFO(Render_Vulkan,
+                 "Compute dispatches: {:.0f}/s; ns each: {}; of which page protection {:.0f} ({:.2f} "
+                 "ranges)",
+                 per_s(n), text, avg(d.comp_protect_ticks, n) / ticks_per_us * 1000.0,
+                 avg(d.comp_protect_ranges, n));
+        LOG_INFO(Render_Vulkan,
+                 "Compute storage per dispatch: {:.1f} buffers ({:.1f} written), {:.0f} KiB bound "
+                 "({:.0f} KiB written), {:.2f} uploads of {:.1f} KiB, {:.1f} GPU-written ranges walked",
+                 avg(d.comp_buffers, n), avg(d.comp_written, n), avg(d.comp_bytes, n) / 1024.0,
+                 avg(d.comp_written_bytes, n) / 1024.0, avg(d.comp_uploads, n),
+                 avg(d.comp_upload_bytes, n) / 1024.0, avg(d.comp_gpu_ranges, n));
+        std::ranges::sort(d.comp_shaders,
+                          [](const auto& a, const auto& b) { return a.ticks > b.ticks; });
+        std::string top;
+        for (const auto& shader : std::span{d.comp_shaders}.first(8)) {
+            if (shader.count == 0) {
+                break;
+            }
+            top += fmt::format("{}{:016x} {:.0f}/s {:.0f} ns {:.1f} buffers {:.0f} KiB",
+                               top.empty() ? "" : "; ", shader.hash, per_s(shader.count),
+                               avg(shader.ticks, shader.count) / ticks_per_us * 1000.0,
+                               avg(shader.storage_buffers, shader.count),
+                               avg(shader.storage_bytes, shader.count) / 1024.0);
+        }
+        LOG_INFO(Render_Vulkan, "Compute shaders by time: {}", top);
+    }
+
     const u64 readbacks = Take(shared.semaphore_readbacks);
     LOG_INFO(Render_Vulkan,
              "Fences: coalesced signals run at once {:.0f}/s, at a fence {:.0f}/s; fences {:.0f}/s; "

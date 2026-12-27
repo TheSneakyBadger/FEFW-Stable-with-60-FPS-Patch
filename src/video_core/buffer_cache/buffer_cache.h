@@ -516,7 +516,9 @@ void BufferCache<P>::BindHostStageBuffers(size_t stage) {
 template <class P>
 void BufferCache<P>::BindHostComputeBuffers() {
     BindHostComputeUniformBuffers();
+    BackStats::ComputeMark(BackStats::CompUniform);
     BindHostComputeStorageBuffers();
+    BackStats::ComputeMark(BackStats::CompStorage);
     BindHostComputeTextureBuffers();
     if (any_buffer_uploaded) {
         runtime.PostCopyBarrier();
@@ -1572,6 +1574,13 @@ void BufferCache<P>::BindHostComputeStorageBuffers() {
         const Binding& binding = channel_state->compute_storage_buffers[index];
         const bool is_written =
             ((channel_state->written_compute_storage_buffers >> index) & 1) != 0;
+        if (BackStats::Enabled()) {
+            auto& stats = BackStats::draw_thread;
+            ++stats.comp_buffers;
+            stats.comp_bytes += binding.size;
+            stats.comp_written += is_written ? 1 : 0;
+            stats.comp_written_bytes += is_written ? binding.size : 0;
+        }
         if (BindMultiRangeStorage(binding, is_written, compute_segments)) {
             return;
         }
@@ -2217,11 +2226,18 @@ bool BufferCache<P>::SynchronizeBuffer(Buffer& buffer, DAddr device_addr, u32 si
             gpu_modified_ranges.ForEachInRange(device_addr_out, range_size, [&](DAddr gpu_start, DAddr gpu_end) {
                 add_upload(upload_start, gpu_start);
                 upload_start = gpu_end;
+                if (BackStats::in_compute_dispatch) [[unlikely]] {
+                    ++BackStats::draw_thread.comp_gpu_ranges;
+                }
             });
             add_upload(upload_start, device_addr_out + range_size);
         });
         if (total_size_bytes == 0) {
             return true;
+        }
+        if (BackStats::in_compute_dispatch) [[unlikely]] {
+            BackStats::draw_thread.comp_uploads += upload_copies.size();
+            BackStats::draw_thread.comp_upload_bytes += total_size_bytes;
         }
         const std::span<BufferCopy> copies_span(upload_copies.data(), upload_copies.size());
         UploadMemory(buffer, total_size_bytes, largest_copy, copies_span);

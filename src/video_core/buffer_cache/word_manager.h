@@ -20,6 +20,7 @@
 #include "common/common_funcs.h"
 #include "common/common_types.h"
 #include "common/div_ceil.h"
+#include "video_core/back_thread_stats.h"
 #include "video_core/host1x/gpu_device_memory_manager.h"
 
 namespace VideoCommon {
@@ -320,8 +321,14 @@ struct WordManager {
             }
         }
         coalesced.emplace_back(cur_addr, cur_size);
+        namespace BackStats = VideoCommon::BackStats;
+        const u64 start = BackStats::in_compute_dispatch ? BackStats::Stamp() : 0;
         // Use batch API to reduce lock acquisitions and contention.
         tracker->UpdatePagesCachedBatch(std::span<const std::pair<VAddr, size_t>>(coalesced.data(), coalesced.size()), delta);
+        if (start != 0) [[unlikely]] {
+            BackStats::draw_thread.comp_protect_ticks += BackStats::Stamp() - start;
+            BackStats::draw_thread.comp_protect_ranges += coalesced.size();
+        }
         ranges.clear();
     }
 

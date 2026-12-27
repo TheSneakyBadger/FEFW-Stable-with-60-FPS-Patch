@@ -85,6 +85,22 @@ enum Draw : u32 {
     DrawCount,
 };
 
+/// Test 123a: consecutive spans of RasterizerVulkan::DispatchCompute (ComputeMark).
+enum ComputeSpan : u32 {
+    CompFlushWork,    ///< FlushWork
+    CompFlushCaching, ///< gpu_memory->FlushCaching
+    CompPipeline,     ///< pipeline_cache.CurrentComputePipeline
+    CompLock,         ///< Acquiring the cache locks
+    CompBind,         ///< Descriptor queue, uniform state, reading the storage buffers' addresses
+    CompImages,       ///< Texture handles and views
+    CompFind,         ///< UpdateComputeBuffers: finding (creating, joining) the buffers
+    CompUniform,      ///< BindHostComputeUniformBuffers
+    CompStorage,      ///< BindHostComputeStorageBuffers: synchronizing and marking them written
+    CompRecord,       ///< Texture buffers, descriptors, recording the dispatch
+    CompTail,         ///< FlushStorageWrites and releasing the locks
+    ComputeSpanCount,
+};
+
 /// The draw-preparing thread's own counters (see the ownership note above).
 struct DrawThread {
     u64 last{};
@@ -137,6 +153,29 @@ struct DrawThread {
     u64 build_elements{};
     u64 build_changed{};
     u64 build_resized{};        ///< Builds with another element count (not compared)
+    // Test 123a: compute dispatches (#99: about 10 us each on one map).
+    struct ComputeShader {
+        u64 hash{};
+        u64 count{};
+        u64 ticks{};
+        u64 storage_bytes{};
+        u64 storage_buffers{};
+    };
+    bool in_compute{};
+    u64 comp_last{};
+    std::array<u64, ComputeSpanCount> comp{};
+    u64 comp_dispatches{};
+    u64 comp_shader{};          ///< The current dispatch's shader
+    u64 comp_buffers{};         ///< Storage buffers bound
+    u64 comp_written{};         ///< ... that the shader writes
+    u64 comp_bytes{};           ///< Sizes of the storage bindings
+    u64 comp_written_bytes{};
+    u64 comp_upload_bytes{};
+    u64 comp_uploads{};         ///< Copies (ranges) uploaded
+    u64 comp_gpu_ranges{};      ///< GPU-written ranges walked while looking for uploads
+    u64 comp_protect_ticks{};   ///< Changing the pages' write protection (inside the spans)
+    u64 comp_protect_ranges{};
+    std::array<ComputeShader, 128> comp_shaders{};
 };
 extern DrawThread draw_thread;
 
@@ -356,6 +395,61 @@ inline void Mark(Draw bucket) {
         draw_thread.last = now;
     }
 }
+
+/// Ends the current compute span in `bucket` and starts the next (test 123a).
+inline void ComputeMark(ComputeSpan bucket) {
+    if (Enabled() && draw_thread.in_compute) {
+        const u64 now = Stamp();
+        draw_thread.comp[bucket] += now - draw_thread.comp_last;
+        draw_thread.comp_last = now;
+    }
+}
+
+/// Whether the calling thread is inside a compute dispatch (statistics only).
+inline thread_local bool in_compute_dispatch{};
+
+/// One compute dispatch: starts the spans, and adds its cost to its shader's.
+class ComputeDispatch {
+public:
+    ComputeDispatch() {
+        if (!Enabled()) {
+            return;
+        }
+        auto& d = draw_thread;
+        in_compute_dispatch = d.in_compute = true;
+        start = d.comp_last = Stamp();
+        d.comp_shader = 0;
+        buffers = d.comp_buffers;
+        bytes = d.comp_bytes;
+    }
+    ~ComputeDispatch() {
+        if (start == 0) {
+            return;
+        }
+        ComputeMark(CompTail);
+        auto& d = draw_thread;
+        in_compute_dispatch = d.in_compute = false;
+        ++d.comp_dispatches;
+        for (std::size_t probe = 0; probe < 8; ++probe) {
+            auto& shader = d.comp_shaders[(d.comp_shader + probe) % d.comp_shaders.size()];
+            if (shader.count == 0 || shader.hash == d.comp_shader) {
+                shader.hash = d.comp_shader;
+                ++shader.count;
+                shader.ticks += d.comp_last - start;
+                shader.storage_buffers += d.comp_buffers - buffers;
+                shader.storage_bytes += d.comp_bytes - bytes;
+                break;
+            }
+        }
+    }
+    ComputeDispatch(const ComputeDispatch&) = delete;
+    ComputeDispatch& operator=(const ComputeDispatch&) = delete;
+
+private:
+    u64 start{};
+    u64 buffers{};
+    u64 bytes{};
+};
 
 /// Adds the time of a scope to a draw-thread counter.
 class ScopedTime {
