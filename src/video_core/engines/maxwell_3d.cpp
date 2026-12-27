@@ -72,7 +72,6 @@ Maxwell3D::Maxwell3D(MemoryManager& memory_manager_)
         execution_mask[i] = IsMethodExecutable(u32(i));
     macro_writes_may_sink = true;
     inline_run_method = MAXWELL3D_REG_INDEX(inline_data);
-    const_buffer_data_method = MAXWELL3D_REG_INDEX(const_buffer.buffer);
 }
 
 Maxwell3D::~Maxwell3D() = default;
@@ -488,24 +487,6 @@ void Maxwell3D::CallMacroRun(Core::System& system, u32 method, const u32* words,
         ProcessDirtyRegisters(method, ProcessShadowRam(method, words[i]));
     }
     upload_state.ProcessDataRun(words, count);
-}
-
-void Maxwell3D::CallConstBufferRun(Core::System& system, const u64* entries, u32 count) {
-    // CallMethod per word: the register and shadow writes for each, then their data in one write
-    // to memory. The words go one after another from const_buffer.offset, which only their own
-    // writes move. In Replay the data is the shadow copy: one word at a time as before.
-    std::array<u32, MaxConstBufferRun> words;
-    if (count > words.size() || executing_macro != 0 ||
-        shadow_state.shadow_ram_control == Regs::ShadowRamControl::Replay) {
-        EngineInterface::CallConstBufferRun(system, entries, count);
-        return;
-    }
-    for (u32 i = 0; i < count; ++i) {
-        const u32 method = static_cast<u32>((entries[i] >> 8) & 0xffff);
-        words[i] = static_cast<u32>(entries[i] >> 32);
-        ProcessDirtyRegisters(method, ProcessShadowRam(method, words[i]));
-    }
-    ProcessCBMultiData(words.data(), count);
 }
 
 void Maxwell3D::CallMultiMethod(Core::System& system, u32 method, const u32* base_start, u32 amount, u32 methods_pending) {

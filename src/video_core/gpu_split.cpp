@@ -429,16 +429,7 @@ bool GpuSplit::RunWrite(Tegra::Engines::EngineInterface* engine, u32 method, u32
     return true;
 }
 
-// Test 122a: constant buffer data arrives one word per entry, from the pushbuffer and from macros
-// (about 900 thousand words a second on a busy map, #99), and each took a whole CallMethod and a
-// walk through the GPU page table. The words already in the ring behind the first one are executed
-// with it (idea from Lichii, by way of Eglantine 10b5febc53). EDEN_CB_RUNS=0: one by one, as before.
-static const bool const_buffer_runs = [] {
-    const char* const value = std::getenv("EDEN_CB_RUNS");
-    return !(value && value[0] == '0');
-}();
-
-size_t GpuSplit::Execute(const u64* entry, size_t words) {
+size_t GpuSplit::Execute(const u64* entry) {
     const u64 head = entry[0];
     switch (static_cast<Kind>(head & 0xf)) {
     case Kind::Wrap:
@@ -450,27 +441,6 @@ size_t GpuSplit::Execute(const u64* entry, size_t words) {
         const u32 method = static_cast<u32>((head >> 8) & 0xffff);
         const u32 argument = static_cast<u32>(head >> 32);
         auto* const engine = back_engine;
-        if (const_buffer_runs && engine->macro_writes_may_sink &&
-            method - engine->const_buffer_data_method < 16 && (head & HasSegment) == 0) {
-            // Only entries of the same kind: failures clear after pushbuffer writes, not macros'.
-            constexpr u64 same = 0xf | HasSegment | Direct;
-            const u32 limit = static_cast<u32>(
-                (std::min)(words, size_t{Tegra::Engines::EngineInterface::MaxConstBufferRun}));
-            u32 count = 1;
-            while (count < limit && ((entry[count] ^ head) & same) == 0 &&
-                   static_cast<u32>((entry[count] >> 8) & 0xffff) -
-                           engine->const_buffer_data_method < 16) {
-                ++count;
-            }
-            if (count > 1) {
-                ConsumeSinkTimed(engine, *system);
-                engine->CallConstBufferRun(*system, entry, count);
-                if ((head & Direct) == 0) {
-                    ClearNativeFailures(engine);
-                }
-                return count;
-            }
-        }
         if ((head & Direct) != 0 && (!macro_writes_to_sink || !engine->macro_writes_may_sink ||
                                      engine->execution_mask[method])) {
             // A macro's write: a failure counts until the macro ends (the front sends that).
@@ -588,27 +558,20 @@ void GpuSplit::BackLoop(std::stop_token stop_token) {
                                 : (head & 0xf) == static_cast<u64>(Kind::Multi) ? 2
                                 : (head & 0xf) == static_cast<u64>(Kind::Call)  ? 3
                                                                                 : 4;
-            const size_t size = Execute(
-                &ring[index], static_cast<size_t>(
-                                  (std::min)(available - read_position, u64{RingWords - index})));
+            const size_t size = Execute(&ring[index]);
             if (entry_start != 0) {
                 const u64 now = BackStats::Stamp();
                 auto& d = BackStats::draw_thread;
                 d.ring_ticks[kind] += now - entry_start;
-                // A constant buffer run (test 122a) counts as the writes it holds.
-                const u64 writes = kind <= 1 && (head & 0xf) == static_cast<u64>(Kind::Method) &&
-                                           (head & HasSegment) == 0
-                                       ? size
-                                       : 1;
-                d.ring_count[kind] += writes;
+                ++d.ring_count[kind];
                 if (kind <= 1) {
                     const u32 method = static_cast<u32>((head >> 8) & 0xfff);
                     d.method_ticks[method] += now - entry_start;
-                    d.method_count[method] += writes;
+                    ++d.method_count[method];
                     // Maxwell3D const_buffer.buffer[0..15]: methods 0x8e4-0x8f3.
                     const bool cb = kind == 1 && method >= 0x8e4 && method < 0x8f4;
                     if (cb) {
-                        d.cb_macro_writes += writes;
+                        ++d.cb_macro_writes;
                         d.cb_macro_runs += !last_was_cb;
                     }
                     last_was_cb = cb;
