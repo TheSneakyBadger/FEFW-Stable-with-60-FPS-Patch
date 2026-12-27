@@ -950,15 +950,21 @@ void RasterizerVulkan::DispatchCompute() {
     if (VideoCommon::BackStats::Enabled()) {
         VideoCommon::BackStats::draw_thread.last_compute_serial = VideoCommon::BackStats::draw_thread.draw_serial;
     }
+    namespace BackStats = VideoCommon::BackStats;
+    const BackStats::ComputeDispatch dispatch_stats;
     FlushWork();
+    BackStats::ComputeMark(BackStats::CompFlushWork);
     gpu_memory->FlushCaching();
+    BackStats::ComputeMark(BackStats::CompFlushCaching);
 
     ComputePipeline* const pipeline{pipeline_cache.CurrentComputePipeline()};
     if (!pipeline) {
         if (kepler_compute->IsNativeMode()) throw Shader::RuntimeError("Native compute pipeline unavailable");
         return;
     }
+    BackStats::ComputeMark(BackStats::CompPipeline);
     std::scoped_lock lock{texture_cache.mutex, buffer_cache.mutex};
+    BackStats::ComputeMark(BackStats::CompLock);
     buffer_cache.runtime.BeginStorageBatch(kepler_compute->IsNativeMode());
     bool dispatched = false;
     SCOPE_EXIT { if (dispatched) buffer_cache.runtime.FlushStorageWrites(); };
@@ -985,6 +991,7 @@ void RasterizerVulkan::DispatchCompute() {
             cmdbuf.DispatchIndirect(indirect_buffer, indirect_offset);
         });
         dispatched = true;
+        BackStats::ComputeMark(BackStats::CompRecord);
         return;
     }
     const std::array<u32, 3> dim{qmd.grid_dim_x, qmd.grid_dim_y, qmd.grid_dim_z};
@@ -1008,6 +1015,7 @@ void RasterizerVulkan::DispatchCompute() {
         cmdbuf.Dispatch(dim[0], dim[1], dim[2]);
     });
     dispatched = true;
+    BackStats::ComputeMark(BackStats::CompRecord);
 
     // Log compute dispatch
     if (GPU::Logging::IsActive() &&
