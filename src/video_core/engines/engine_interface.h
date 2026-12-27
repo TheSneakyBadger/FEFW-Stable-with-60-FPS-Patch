@@ -46,6 +46,17 @@ public:
         }
     }
 
+    static constexpr u32 MaxConstBufferRun = 64;
+    /// Test 122a: consecutive writes of constant buffer data (const_buffer_data_method and the 15
+    /// methods after it), executed together. `entries`: bits 8-23 method, 32-63 argument. Must do
+    /// what CallMethod(method, argument, true) does for each, in order.
+    virtual void CallConstBufferRun(Core::System& system, const u64* entries, u32 count) {
+        for (u32 i = 0; i < count; ++i) {
+            CallMethod(system, static_cast<u32>((entries[i] >> 8) & 0xffff),
+                       static_cast<u32>(entries[i] >> 32), true);
+        }
+    }
+
     void ConsumeSink(Core::System& system) {
         if (!method_sink.empty()) {
             ConsumeSinkImpl(system);
@@ -59,6 +70,10 @@ public:
     /// Test 97b: the inline upload data method, whose macro writes the split GPU thread may send
     /// as one run (CallMacroRun). ~0: none.
     u32 inline_run_method{~0U};
+    /// Test 122a: the first of the 16 constant buffer data methods, whose writes the back of the
+    /// split GPU thread may execute together (CallConstBufferRun). Meaningful with
+    /// macro_writes_may_sink only (Maxwell3D).
+    u32 const_buffer_data_method{};
     std::vector<std::pair<u32, u32>> method_sink{};
     GPUVAddr current_dma_segment;
     bool current_dirty{};
