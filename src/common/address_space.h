@@ -142,7 +142,7 @@ public:
     /**
      * @brief How much is free in all, and in the largest single range
      */
-    FreeSpace GetFreeSpace();
+    FreeSpace MeasureFreeSpace();
 
     VaType GetVAStart() const {
         return virt_start;

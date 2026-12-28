@@ -332,7 +332,7 @@ ALLOC_MEMBER(VaType)::Allocate(VaType size) {
     return alloc_start;
 }
 
-ALLOC_MEMBER(auto)::GetFreeSpace() -> FreeSpace {
+ALLOC_MEMBER(auto)::MeasureFreeSpace() -> FreeSpace {
     std::scoped_lock lock(this->block_mutex);
     FreeSpace result{};
     for (auto block{this->blocks.begin()}; block != this->blocks.end(); ++block) {
