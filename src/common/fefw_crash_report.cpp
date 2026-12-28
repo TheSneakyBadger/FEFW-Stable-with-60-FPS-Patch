@@ -9,6 +9,7 @@
 #include <csignal>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <string>
@@ -128,6 +129,18 @@ void OnAbort(int) {
     Save();
 }
 
+/// A C runtime function got an argument it refuses: by default that ends the program at once, past
+/// both abort's signal and the exception filter.
+void OnInvalidParameter(const wchar_t*, const wchar_t*, const wchar_t*, unsigned int, uintptr_t) {
+    if (!reported.exchange(true)) {
+        Begin();
+        Add("The C runtime refused an argument\r\n");
+        AddStack();
+        Save();
+    }
+    std::abort();
+}
+
 LONG WINAPI OnUnhandled(EXCEPTION_POINTERS* info) {
     // An uncaught C++ exception goes on to the runtime's filter, which ends in OnAbort.
     if (info->ExceptionRecord->ExceptionCode != CppException && !reported.exchange(true)) {
@@ -154,6 +167,7 @@ void Install(const std::filesystem::path& log_dir) {
     report_path = (log_dir / L"fortunes-eden-crash.txt").wstring();
     previous_filter = SetUnhandledExceptionFilter(OnUnhandled);
     std::signal(SIGABRT, OnAbort);
+    _set_invalid_parameter_handler(OnInvalidParameter);
 }
 
 } // namespace Common::FefwCrashReport
