@@ -1,9 +1,9 @@
-# One-off: once the v1.7.6.18 Linux build (linux-build 8345391) is on the test-builds branch, put
-# it on the v1.7.6.18 release as Fortunes-Eden-linux-x86_64.tar.gz and Fortunes-Eden-x86_64.AppImage.
-name: Upload v1.7.6.18 Linux assets
+# One-off: once the v1.7.6.19 Linux build (linux-build cd36cf3) is on the test-builds branch, put
+# it on the v1.7.6.19 release as Fortunes-Eden-linux-x86_64.tar.gz and Fortunes-Eden-x86_64.AppImage.
+name: Upload v1.7.6.19 Linux assets
 on:
   push:
-    branches: [release-assets-v1.7.6.18-linux]
+    branches: [release-assets-v1.7.6.19-linux]
 permissions:
   contents: write
 jobs:
@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
-      - name: Wait for the v1.7.6.18 Linux build
+      - name: Wait for the v1.7.6.19 Linux build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -19,7 +19,7 @@ jobs:
           # one commit. Cloning the last 30 test builds (~100 MB each) took minutes per look.
           for i in $(seq 1 280); do
             commit=$(gh api "repos/${{ github.repository }}/commits?sha=test-builds&per_page=30" \
-                       --jq '.[] | select(.commit.message | contains("Fortunes-Eden-v1.7.6.18-linux-x86_64-8345391")) | .sha' \
+                       --jq '.[] | select(.commit.message | contains("Fortunes-Eden-v1.7.6.19-linux-x86_64-cd36cf3")) | .sha' \
                        2>/dev/null | head -1 || true)
             if [ -n "$commit" ]; then
               rm -rf tb && git init -q tb
@@ -31,10 +31,10 @@ jobs:
             fi
             sleep 60
           done
-          test -d tb || { echo "The v1.7.6.18 Linux build never arrived"; exit 1; }
+          test -d tb || { echo "The v1.7.6.19 Linux build never arrived"; exit 1; }
           cd tb
           mkdir x && tar -xzf Fortunes-Eden-linux-x86_64.tar.gz -C x
-          cp x/Fortunes-Eden-v1.7.6.18-linux-x86_64-8345391/Fortunes-Eden.AppImage ../Fortunes-Eden-x86_64.AppImage
+          cp x/Fortunes-Eden-v1.7.6.19-linux-x86_64-cd36cf3/Fortunes-Eden.AppImage ../Fortunes-Eden-x86_64.AppImage
           cp Fortunes-Eden-linux-x86_64.tar.gz ..
           cd ..
           sha256sum Fortunes-Eden-linux-x86_64.tar.gz Fortunes-Eden-x86_64.AppImage
@@ -43,14 +43,14 @@ jobs:
           (mkdir chk && cd chk && ../Fortunes-Eden-x86_64.AppImage --appimage-extract >/dev/null 2>&1 || true)
           find chk -maxdepth 3 -name 'amd_fidelityfx_upscaler_vk.so' -print || true
           rm -rf chk
-      - name: Wait for the v1.7.6.18 release
+      - name: Wait for the v1.7.6.19 release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for i in $(seq 1 120); do gh release view v1.7.6.18 -R "${{ github.repository }}" >/dev/null 2>&1 && exit 0; sleep 60; done; exit 1
-      - name: Upload to the v1.7.6.18 release
+          for i in $(seq 1 120); do gh release view v1.7.6.19 -R "${{ github.repository }}" >/dev/null 2>&1 && exit 0; sleep 60; done; exit 1
+      - name: Upload to the v1.7.6.19 release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release upload v1.7.6.18 Fortunes-Eden-linux-x86_64.tar.gz Fortunes-Eden-x86_64.AppImage --clobber -R "${{ github.repository }}"
-          gh release view v1.7.6.18 -R "${{ github.repository }}" --json assets --jq '.assets[] | "\(.name) \(.size)"'
+          gh release upload v1.7.6.19 Fortunes-Eden-linux-x86_64.tar.gz Fortunes-Eden-x86_64.AppImage --clobber -R "${{ github.repository }}"
+          gh release view v1.7.6.19 -R "${{ github.repository }}" --json assets --jq '.assets[] | "\(.name) \(.size)"'
