@@ -250,7 +250,11 @@ DAddr NvMap::PinHandle(NvMap::Handle::Id handle, bool low_area_pin) {
                 }
                 if (!freed) {
                     if (!warned) {
-                        LOG_CRITICAL(Service_NVDRV, "Ran out of SMMU address space!");
+                        const auto [free_total, free_largest] = smmu.GetFreeSpace();
+                        LOG_CRITICAL(Service_NVDRV,
+                                     "Ran out of SMMU address space! Asked for {} KiB; {} MiB "
+                                     "free in all, largest range {} KiB",
+                                     aligned_up >> 10, free_total >> 20, free_largest >> 10);
                         warned = true;
                     }
                     std::this_thread::sleep_for(std::chrono::milliseconds(1));

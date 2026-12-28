@@ -134,6 +134,16 @@ public:
      */
     void Free(VaType virt, VaType size);
 
+    struct FreeSpace {
+        VaType total{};
+        VaType largest{};
+    };
+
+    /**
+     * @brief How much is free in all, and in the largest single range
+     */
+    FreeSpace GetFreeSpace();
+
     VaType GetVAStart() const {
         return virt_start;
     }

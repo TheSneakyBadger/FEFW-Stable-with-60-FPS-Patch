@@ -190,6 +190,11 @@ struct DeviceMemoryManagerAllocator {
     void Free(DAddr b_address, size_t b_size) {
         main_allocator.Free(b_address, b_size);
     }
+
+    std::pair<size_t, size_t> GetFreeSpace() {
+        const auto space = main_allocator.GetFreeSpace();
+        return {space.total, space.largest};
+    }
 };
 
 template <typename Traits>
@@ -225,6 +230,11 @@ void DeviceMemoryManager<Traits>::AllocateFixed(DAddr start, size_t size) {
 template <typename Traits>
 void DeviceMemoryManager<Traits>::Free(DAddr start, size_t size) {
     impl->Free(start, size);
+}
+
+template <typename Traits>
+std::pair<size_t, size_t> DeviceMemoryManager<Traits>::GetFreeSpace() {
+    return impl->GetFreeSpace();
 }
 
 template <typename Traits>
