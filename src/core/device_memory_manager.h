@@ -58,7 +58,7 @@ public:
     void AllocateFixed(DAddr start, size_t size);
     void Free(DAddr start, size_t size);
     /// Free address space: in all, and the largest single range
-    std::pair<size_t, size_t> GetFreeSpace();
+    std::pair<size_t, size_t> MeasureFreeSpace();
 
     void Map(DAddr address, VAddr virtual_address, size_t size, Asid asid, bool track = false);
 
