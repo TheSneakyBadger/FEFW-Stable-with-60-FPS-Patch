@@ -1210,14 +1210,32 @@ void RasterizerVulkan::InnerInvalidation(std::span<const std::pair<DAddr, std::s
 
 void RasterizerVulkan::OnCachedWrites(std::span<const std::pair<DAddr, u64>> writes) {
     VideoCommon::BackStats::CountInvalidations(VideoCommon::BackStats::shared.held_writes, writes);
+    // Fortune's Eden (#99): the writes come sorted, with several to one page. Work that has the same
+    // answer for the whole page is done once for it, and the shader cache is locked once.
+    // EDEN_HELD_WRITE_PAGES=0 does all of it for each write, as before.
+    static const bool by_page = [] {
+        const char* const value = std::getenv("EDEN_HELD_WRITE_PAGES");
+        const bool parsed = value == nullptr || value[0] != '0';
+        if (!parsed) {
+            LOG_INFO(Render_Vulkan, "EDEN_HELD_WRITE_PAGES=0: held guest writes one by one");
+        }
+        return parsed;
+    }();
     // As OnCachedWrite for each, with each cache locked once: the caches are independent, so
     // their order between regions does not matter.
-    {
+    // Pages no image was ever registered on don't need the texture cache (see InnerInvalidation).
+    const bool touches_images =
+        !by_page || std::ranges::any_of(writes, [this](const auto& write) {
+            return write.first != 0 && write.second != 0 &&
+                   texture_cache.page_filter.Any(write.first, write.second);
+        });
+    if (touches_images) {
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cached_writes};
         std::scoped_lock lock{texture_cache.mutex};
         lock_timer.Acquired();
         for (const auto& [addr, size] : writes) {
-            if (addr != 0 && size != 0) {
+            if (addr != 0 && size != 0 &&
+                (!by_page || texture_cache.page_filter.Any(addr, size))) {
                 texture_cache.WriteMemory(addr, size);
             }
         }
@@ -1226,16 +1244,24 @@ void RasterizerVulkan::OnCachedWrites(std::span<const std::pair<DAddr, u64>> wri
         const VideoCommon::BackStats::LockTimer lock_timer{VideoCommon::BackStats::shared.cached_writes};
         std::scoped_lock lock{buffer_cache.mutex};
         lock_timer.Acquired();
-        for (const auto& [addr, size] : writes) {
-            if (addr != 0 && size != 0) {
-                buffer_cache.CachedWriteMemory(addr, size);
+        if (by_page) {
+            buffer_cache.CachedWriteMemoryBatch(writes);
+        } else {
+            for (const auto& [addr, size] : writes) {
+                if (addr != 0 && size != 0) {
+                    buffer_cache.CachedWriteMemory(addr, size);
+                }
             }
         }
         buffer_cache.HeldWritesApplied(writes);
     }
-    for (const auto& [addr, size] : writes) {
-        if (addr != 0 && size != 0) {
-            pipeline_cache.InvalidateRegion(addr, size);
+    if (by_page) {
+        pipeline_cache.InvalidateRegions(writes);
+    } else {
+        for (const auto& [addr, size] : writes) {
+            if (addr != 0 && size != 0) {
+                pipeline_cache.InvalidateRegion(addr, size);
+            }
         }
     }
     if (VideoCommon::CompactTextureStats::Enabled()) {

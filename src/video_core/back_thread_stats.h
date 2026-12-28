@@ -281,6 +281,8 @@ struct Shared {
     // ReadNativeSemaphoreWord: words read back from a GPU-modified buffer (FlushRegion).
     std::atomic<u64> semaphore_readbacks{};
     std::atomic<u64> semaphore_readback_ticks{};
+    std::atomic<u64> held_write_ranges_skipped{}; ///< Their page was marked by the write before
+    std::atomic<u64> held_write_ranges_copied{};  ///< Copied to the GPU: it wrote to that page
     InvalidationCounters held_writes;   ///< RasterizerVulkan::OnCachedWrites (guest writes)
     InvalidationCounters flush_caching; ///< RasterizerVulkan::InnerInvalidation (engine writes)
     std::atomic<u64> gpu_modified_queries{};

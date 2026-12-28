@@ -192,6 +192,47 @@ void BufferCache<P>::CachedWriteMemory(DAddr device_addr, u64 size) {
 }
 
 template <class P>
+void BufferCache<P>::CachedWriteMemoryBatch(std::span<const std::pair<DAddr, u64>> writes) {
+    namespace BackStats = VideoCommon::BackStats;
+    // The page a write already marked as CPU modified as a whole. Buffers cover whole pages, so
+    // another write to that page has nothing to add. Forgotten after a copy, which can upload
+    // (and so unmark) other pages.
+    u64 marked_page = ~u64{0};
+    u64 skipped = 0;
+    u64 copied = 0;
+    for (const auto& [addr, size] : writes) {
+        if (addr == 0 || size == 0) {
+            continue;
+        }
+        const u64 page = addr >> Core::DEVICE_PAGEBITS;
+        const bool one_page = page == (addr + size - 1) >> Core::DEVICE_PAGEBITS;
+        if (one_page && page == marked_page) {
+            ++skipped;
+            continue;
+        }
+        if (!IsRegionRegistered(addr, size)) {
+            continue;
+        }
+        const DAddr aligned_start = Common::AlignDown(addr, DEVICE_PAGESIZE);
+        const DAddr aligned_end = Common::AlignUp(addr + size, DEVICE_PAGESIZE);
+        if (!IsRegionGpuModified(aligned_start, aligned_end - aligned_start)) {
+            memory_tracker.MarkRegionAsCpuModified(addr, size);
+            marked_page = one_page ? page : ~u64{0};
+            continue;
+        }
+        ++copied;
+        marked_page = ~u64{0};
+        tmp_buffer.resize_destructive(size);
+        device_memory.ReadBlockUnsafe(addr, tmp_buffer.data(), size);
+        InlineMemoryImplementation(addr, size, tmp_buffer);
+    }
+    if (BackStats::Enabled()) {
+        BackStats::Add(BackStats::shared.held_write_ranges_skipped, skipped);
+        BackStats::Add(BackStats::shared.held_write_ranges_copied, copied);
+    }
+}
+
+template <class P>
 bool BufferCache<P>::OnCPUWrite(DAddr device_addr, u64 size) {
     namespace BackStats = VideoCommon::BackStats;
     const bool is_dirty = IsRegionRegistered(device_addr, size);
