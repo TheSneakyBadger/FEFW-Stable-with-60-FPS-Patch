@@ -1,5 +1,17 @@
 # Changelog
 
+## v1.7.6.19
+
+Freezes and crashes after hours of play are fixed at their main cause, and a damaged shader cache no longer stops the game from starting. If you play long sessions, please update.
+
+- **No more running out of graphics address space after hours of play** ([#101](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/101)). When the game gave back a block of graphics memory next to one that was already free, Fortune's Eden kept counting it as used for good. A little more was lost each time, so after hours it ran out with gigabytes still free. The game then slowed down, froze or crashed, often when a new scene loaded, and the log said "Ran out of SMMU address space!". v1.7.6.17 only fixed part of this. Now all of it is given back. If the space ever does run out, the log says how much was asked for and how much is free. Thanks to neku-46 for the report, and to the Linux player whose 7-hour log led to the cause.
+- **A damaged shader cache no longer ends the game at every start** ([#102](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/issues/102)). The part that's still good is kept, one bad entry is skipped, and the rest is rebuilt as you play. This could be what stopped v1.7.6.17 from starting for some people, but that isn't confirmed yet.
+- **Windows:** the crash file `user\log\fortunes-eden-crash.txt` now covers one more kind of crash that used to leave nothing.
+- Part of the address space fix is adapted from Lichii.
+- Built with v1.7.6.5's speed profile. The compiled-code list that comes with Fortune's Eden has the newest entries from testing.
+
+Everything else is as in [v1.7.6.18](https://github.com/TheSneakyBadger/FEFW-Stable-with-60-FPS-Patch/releases/tag/v1.7.6.18).
+
 ## v1.7.6.18
 
 Busy maps run lighter on slower processors, and if Fortune's Eden crashes it now writes down why.
