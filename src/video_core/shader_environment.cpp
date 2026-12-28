@@ -994,6 +994,11 @@ void FileEnvironment::Deserialize(std::ifstream& file) {
         .read(reinterpret_cast<char*>(&read_highest), sizeof(read_highest))
         .read(reinterpret_cast<char*>(&viewport_transform_state), sizeof(viewport_transform_state))
         .read(reinterpret_cast<char*>(&stage), sizeof(stage));
+    // A damaged file must fail here, not in the allocation (#102).
+    static constexpr u64 MAX_CACHED_CODE_SIZE = 64ULL * 1024 * 1024;
+    if (code_size > MAX_CACHED_CODE_SIZE) {
+        throw std::ios_base::failure("Invalid shader size in pipeline cache");
+    }
     code.resize(Common::DivCeil(code_size, sizeof(u64)));
     file.read(reinterpret_cast<char*>(code.data()), code_size);
     for (size_t i = 0; i < num_texture_types; ++i) {
@@ -1208,7 +1213,11 @@ void SerializePipeline(std::span<const char> key, std::span<const GenericEnviron
 void LoadPipelines(
     std::stop_token stop_loading, const std::filesystem::path& filename, u32 expected_cache_version,
     Common::UniqueFunction<void, std::ifstream&, FileEnvironment> load_compute,
-    Common::UniqueFunction<void, std::ifstream&, std::vector<FileEnvironment>> load_graphics) try {
+    Common::UniqueFunction<void, std::ifstream&, std::vector<FileEnvironment>> load_graphics) {
+    // Where the last whole entry ended: a write cut short (a crash, a power cut) damages only what
+    // comes after it.
+    std::streamoff last_good{};
+    try {
     std::ifstream file(filename, std::ios::binary | std::ios::ate);
     if (!file.is_open()) {
         return;
@@ -1238,6 +1247,7 @@ void LoadPipelines(
         return;
     }
     size_t entries{};
+    last_good = file.tellg();
     while (file.tellg() != end) {
         if (stop_loading.stop_requested()) {
             LOG_INFO(Common_Filesystem, "Pipeline cache load stopped after {} entries", entries);
@@ -1245,6 +1255,10 @@ void LoadPipelines(
         }
         u32 num_envs{};
         file.read(reinterpret_cast<char*>(&num_envs), sizeof(num_envs));
+        // One per shader stage, both vertex stages included.
+        if (num_envs == 0 || num_envs > 6) {
+            throw std::ios_base::failure("Invalid shader count in pipeline cache");
+        }
         std::vector<FileEnvironment> envs(num_envs);
         for (FileEnvironment& env : envs) {
             env.Deserialize(file);
@@ -1255,13 +1269,23 @@ void LoadPipelines(
             load_graphics(file, std::move(envs));
         }
         ++entries;
+        last_good = file.tellg();
     }
     LOG_INFO(Common_Filesystem, "Pipeline cache read {} entries ({} bytes)", entries,
              static_cast<s64>(end));
-
-} catch (const std::ios_base::failure& e) {
-    LOG_ERROR(Common_Filesystem, "{}", e.what());
-    if (!Common::FS::RemoveFile(filename)) {
+    return;
+    } catch (const std::exception& e) {
+        // Any error, bad_alloc and the like too: one that got out ended the program, and did so
+        // again at every start (#102).
+        LOG_ERROR(Common_Filesystem, "Damaged pipeline cache, keeping its first {} bytes: {}",
+                  static_cast<s64>(last_good), e.what());
+    }
+    // The file is closed by now. Keep the whole entries, or start over if that fails.
+    std::error_code ec;
+    if (last_good > 0) {
+        std::filesystem::resize_file(filename, static_cast<std::uintmax_t>(last_good), ec);
+    }
+    if ((last_good <= 0 || ec) && !Common::FS::RemoveFile(filename)) {
         LOG_ERROR(Common_Filesystem, "Failed to delete pipeline cache file {}",
                   Common::FS::PathToUTF8String(filename));
     }

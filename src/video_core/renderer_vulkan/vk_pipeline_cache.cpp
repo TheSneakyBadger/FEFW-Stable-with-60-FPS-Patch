@@ -777,7 +777,13 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
 
         workers.QueueWork([this, key, env_ = std::move(env), &state, &callback]() mutable {
             ShaderPools pools;
-            auto pipeline{CreateComputePipeline(pools, key, env_, state.statistics.get(), false)};
+            std::unique_ptr<ComputePipeline> pipeline;
+            try {
+                pipeline = CreateComputePipeline(pools, key, env_, state.statistics.get(), false);
+            } catch (const std::exception& exception) {
+                // One bad stored entry must not end the program (#102).
+                LOG_ERROR(Render_Vulkan, "Stored compute pipeline skipped: {}", exception.what());
+            }
             std::scoped_lock lock{state.mutex};
             if (pipeline) {
                 compute_cache.emplace(key, std::move(pipeline));
@@ -840,8 +846,13 @@ void PipelineCache::LoadDiskResources(u64 title_id, std::stop_token stop_loading
             for (auto& env : envs_) {
                 env_ptrs.push_back(&env);
             }
-            auto pipeline{CreateGraphicsPipeline(pools, key, MakeSpan(env_ptrs),
-                                                 state.statistics.get(), false)};
+            std::unique_ptr<GraphicsPipeline> pipeline;
+            try {
+                pipeline = CreateGraphicsPipeline(pools, key, MakeSpan(env_ptrs),
+                                                  state.statistics.get(), false);
+            } catch (const std::exception& exception) {
+                LOG_ERROR(Render_Vulkan, "Stored graphics pipeline skipped: {}", exception.what());
+            }
 
             std::scoped_lock lock{state.mutex};
             if (pipeline) {
@@ -1639,7 +1650,8 @@ vk::PipelineCache PipelineCache::LoadVulkanPipelineCache(const std::filesystem::
 
         return create_pipeline_cache(cache_size, cache_data.data());
 
-    } catch (const std::ios_base::failure& e) {
+    } catch (const std::exception& e) {
+        // Also what the driver throws for contents it refuses (#102).
         LOG_ERROR(Common_Filesystem, "{}", e.what());
         if (!Common::FS::RemoveFile(filename)) {
             LOG_ERROR(Common_Filesystem, "Failed to delete Vulkan driver pipeline cache file {}",
