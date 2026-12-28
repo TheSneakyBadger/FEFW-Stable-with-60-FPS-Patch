@@ -12,6 +12,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <utility>
 #include <vector>
 #include <span>
 
@@ -56,6 +57,8 @@ public:
     DAddr Allocate(size_t size);
     void AllocateFixed(DAddr start, size_t size);
     void Free(DAddr start, size_t size);
+    /// Free address space: in all, and the largest single range
+    std::pair<size_t, size_t> GetFreeSpace();
 
     void Map(DAddr address, VAddr virtual_address, size_t size, Asid asid, bool track = false);
 
