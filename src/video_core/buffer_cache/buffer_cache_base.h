@@ -259,6 +259,9 @@ public:
 
     void CachedWriteMemory(DAddr device_addr, u64 size);
 
+    /// CachedWriteMemory for each write (sorted by address), marking each page only once
+    void CachedWriteMemoryBatch(std::span<const std::pair<DAddr, u64>> writes);
+
     bool OnCPUWrite(DAddr device_addr, u64 size);
 
     void DownloadMemory(DAddr device_addr, u64 size);

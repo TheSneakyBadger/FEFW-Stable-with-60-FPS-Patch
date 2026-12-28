@@ -377,7 +377,11 @@ void Report() {
     };
     const std::string held_text = invalidation_text("held guest writes", shared.held_writes);
     const std::string flush_text = invalidation_text("flush caching", shared.flush_caching);
-    LOG_INFO(Render_Vulkan, "Invalidation batches: {}; {}", held_text, flush_text);
+    LOG_INFO(Render_Vulkan,
+             "Invalidation batches: {}; {}; held guest write ranges: {:.0f}/s on a page already "
+             "marked, {:.0f}/s copied to the GPU",
+             held_text, flush_text, per_s(Take(shared.held_write_ranges_skipped)),
+             per_s(Take(shared.held_write_ranges_copied)));
     const u64 drains = Take(shared.drains);
     const u64 drain_ticks = Take(shared.drain_ticks);
     const u64 space_ticks = Take(shared.space_ticks);
