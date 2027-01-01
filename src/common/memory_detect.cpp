@@ -17,6 +17,8 @@
 #endif
 #endif
 
+#include <vector>
+
 #include "common/memory_detect.h"
 
 namespace Common {
@@ -90,6 +92,38 @@ MemoryStatus GetMemoryStatus() {
     }
 #endif
     return status;
+}
+
+bool CanCommitMemory([[maybe_unused]] u64 size) {
+#ifdef _WIN32
+    const MemoryStatus status = GetMemoryStatus();
+    if (status.commit_limit == 0 || status.commit_available >= size) {
+        return true;
+    }
+    // In parts: Windows is likelier to grow the page file by a little several times.
+    static constexpr u64 PART = 512ULL << 20;
+    std::vector<void*> parts;
+    bool enough = true;
+    int retries = 4;
+    for (u64 done = 0; done < size;) {
+        void* const part = VirtualAlloc(nullptr, PART, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (part != nullptr) {
+            parts.push_back(part);
+            done += PART;
+        } else if (retries-- > 0) {
+            Sleep(250); // the page file may still be growing
+        } else {
+            enough = false;
+            break;
+        }
+    }
+    for (void* const part : parts) {
+        VirtualFree(part, 0, MEM_RELEASE);
+    }
+    return enough;
+#else
+    return true;
+#endif
 }
 
 } // namespace Common
