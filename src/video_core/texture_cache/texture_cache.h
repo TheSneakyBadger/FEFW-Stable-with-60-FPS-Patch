@@ -9,12 +9,14 @@
 #include <set>
 
 #include <limits>
+#include <new>
 #include <optional>
 #include <bit>
 #include <chrono>
 #include <utility>
 #include <cstdlib>
 #include <cstring>
+#include "common/memory_detect.h"
 #include "common/container/unordered_map.h"
 #include <boost/container/small_vector.hpp>
 
@@ -2322,9 +2324,24 @@ void TextureCache<P>::RefreshContents(Image& image, ImageId image_id) {
                 disk_cache_worker.QueueWork([this, plan = std::move(*plan), decode_ptr]() mutable {
                     // Read straight into the result: nothing else touches decoded_data until
                     // complete is set (under the mutex, below).
-                    decode_ptr->decoded_data.resize_destructive(plan.size);
-                    const bool loaded = plan.load(
-                        std::span<u8>{decode_ptr->decoded_data.data(), plan.size});
+                    bool loaded = false;
+                    try {
+                        decode_ptr->decoded_data.resize_destructive(plan.size);
+                        loaded = plan.load(
+                            std::span<u8>{decode_ptr->decoded_data.data(), plan.size});
+                    } catch (const std::bad_alloc&) {
+                        // Windows had no memory left for it: this ended the program (#104).
+                        static std::atomic<u32> out_of_memory{};
+                        if (out_of_memory++ % 100 == 0) {
+                            const auto memory = Common::GetMemoryStatus();
+                            LOG_ERROR(HW_GPU,
+                                      "No memory for a {} KiB texture from the texture cache on "
+                                      "disk, converted on the GPU instead ({} MiB of RAM free; "
+                                      "{} of {} MiB of RAM plus page file left)",
+                                      plan.size >> 10, memory.available_physical >> 20,
+                                      memory.commit_available >> 20, memory.commit_limit >> 20);
+                        }
+                    }
                     std::unique_lock lock{decode_ptr->mutex};
                     if (loaded) {
                         decode_ptr->copies = std::move(plan.copies);

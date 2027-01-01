@@ -22,6 +22,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+// After windows.h
+#include <psapi.h>
 
 #include "common/fefw_version.h"
 #include "common/logging.h"
@@ -71,6 +73,20 @@ void Begin() {
     Add("Fortune's Eden %s crashed, %04u-%02u-%02u %02u:%02u:%02u, thread %lu\r\n",
         FEFW_VERSION_STRING, now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond,
         GetCurrentThreadId());
+    MEMORYSTATUSEX memory{};
+    memory.dwLength = sizeof(memory);
+    PROCESS_MEMORY_COUNTERS_EX ours{};
+    if (GlobalMemoryStatusEx(&memory) &&
+        K32GetProcessMemoryInfo(GetCurrentProcess(),
+                                reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&ours), sizeof(ours))) {
+        Add("Memory: %llu of %llu MiB of RAM free, %llu of %llu MiB of RAM plus page file left; "
+            "Fortune's Eden uses %llu MiB\r\n",
+            static_cast<unsigned long long>(memory.ullAvailPhys >> 20),
+            static_cast<unsigned long long>(memory.ullTotalPhys >> 20),
+            static_cast<unsigned long long>(memory.ullAvailPageFile >> 20),
+            static_cast<unsigned long long>(memory.ullTotalPageFile >> 20),
+            static_cast<unsigned long long>(ours.PrivateUsage >> 20));
+    }
 }
 
 void AddStack() {
