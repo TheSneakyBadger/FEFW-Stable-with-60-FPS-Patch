@@ -2113,7 +2113,8 @@ bool MainWindow::ConfirmEnoughMemory() {
 #ifdef _WIN32
     // What a game asks for after this point, in RAM plus page file. The console's own memory isn't
     // in it: that was set aside as the program started. Video memory is: Windows counts it too.
-    static constexpr u64 NEEDED = 10ULL << 30;
+    // Measured: 16 GB at 1x with DLSS on an RTX 4090, most of it as the title screen loads.
+    static constexpr u64 NEEDED = 16ULL << 30;
     const auto before = Common::GetMemoryStatus();
     const auto start = std::chrono::steady_clock::now();
     const bool enough = Common::CanCommitMemory(NEEDED);
