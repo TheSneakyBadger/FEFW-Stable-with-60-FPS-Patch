@@ -17,6 +17,7 @@
 
 #include <fmt/format.h>
 
+#include "common/memory_detect.h"
 #include "common/common_types.h"
 #include "common/logging.h"
 #include "video_core/vulkan_common/vulkan_device.h"
@@ -437,6 +438,14 @@ void Run(std::stop_token token, const Vulkan::Device& device) {
                  "the driver), {} MiB in system memory ({} MiB counted){}",
                  card, residency.card_allocated >> 20, residency.card_in_use >> 20,
                  residency.system_allocated >> 20, residency.system_in_use >> 20, shared);
+        // Allocations fail once RAM plus page file is used up, whatever the RAM that's free (#104).
+        if (const auto memory = Common::GetMemoryStatus(); memory.commit_limit != 0) {
+            const bool low = memory.commit_available < (2ULL << 30);
+            LOG_INFO(Render_Vulkan, "PC memory: {} MiB of RAM free; {} of {} MiB of RAM plus page "
+                                    "file left{}",
+                     memory.available_physical >> 20, memory.commit_available >> 20,
+                     memory.commit_limit >> 20, low ? ": nearly full" : "");
+        }
         samples = 0;
         busy_sum = 0;
         busy_min = 100;
