@@ -2140,14 +2140,18 @@ bool MainWindow::ConfirmEnoughMemory() {
                    "memory, and your PC has %2 GB left to give.")
                     .arg(NEEDED >> 30)
                     .arg(static_cast<double>(after.commit_available) / (1ULL << 30), 0, 'f', 1));
+    // RAM and page file together should come to about 40 GB: 28 for a game, the rest for Windows.
+    const bool small_ram = Common::GetMemInfo().TotalPhysicalMemory < (24ULL << 30);
     box.setInformativeText(
         tr("Close other programs, such as your browser, or make Windows' page file bigger:\n\n"
            "1. Click Open Windows Settings below.\n"
            "2. Choose the Advanced tab, then Change.\n"
            "3. Untick \"Automatically manage paging file size for all drives\" if it's ticked.\n"
-           "4. Select a drive with at least 20 GB free, choose Custom size, type 16384 in both "
+           "4. Select a drive with at least %1 GB free, choose Custom size, type %2 in both "
            "boxes and click Set.\n"
-           "5. Click OK and restart your PC."));
+           "5. Click OK and restart your PC.")
+            .arg(small_ram ? 30 : 20)
+            .arg(small_ram ? 24576 : 16384));
     auto* const start_button = box.addButton(tr("Start Anyway"), QMessageBox::AcceptRole);
     auto* const settings_button =
         box.addButton(tr("Open Windows Settings"), QMessageBox::ActionRole);
