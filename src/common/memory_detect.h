@@ -27,4 +27,13 @@ struct MemoryStatus {
 };
 [[nodiscard]] MemoryStatus GetMemoryStatus();
 
+/**
+ * Whether the system can hand out this much more memory right now (#104). On Windows a page file
+ * that may grow does so only when memory is asked for, and the free amount doesn't count that, so
+ * when there isn't enough the memory is asked for and given straight back: the page file then
+ * grows here instead of in the middle of a loading screen. Nothing is written to it.
+ * True on other systems, which hand out memory without reserving it.
+ */
+[[nodiscard]] bool CanCommitMemory(u64 size);
+
 } // namespace Common

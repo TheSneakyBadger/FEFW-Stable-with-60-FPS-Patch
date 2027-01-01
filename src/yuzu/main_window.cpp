@@ -2109,6 +2109,70 @@ bool MainWindow::SelectAndSetCurrentUser(
     return true;
 }
 
+bool MainWindow::ConfirmEnoughMemory() {
+#ifdef _WIN32
+    // What a game asks for after this point, in RAM plus page file. The console's own memory isn't
+    // in it: that was set aside as the program started. Video memory is: Windows counts it too.
+    static constexpr u64 NEEDED = 10ULL << 30;
+    const auto before = Common::GetMemoryStatus();
+    const auto start = std::chrono::steady_clock::now();
+    const bool enough = Common::CanCommitMemory(NEEDED);
+    const auto after = Common::GetMemoryStatus();
+    LOG_INFO(Frontend,
+             "PC memory as the game starts: {} MiB of RAM free; {} of {} MiB of RAM plus page file "
+             "left ({} of {} after asking for {}, {} ms): {}",
+             before.available_physical >> 20, before.commit_available >> 20,
+             before.commit_limit >> 20, after.commit_available >> 20, after.commit_limit >> 20,
+             NEEDED >> 20,
+             std::chrono::duration_cast<std::chrono::milliseconds>(
+                 std::chrono::steady_clock::now() - start)
+                 .count(),
+             enough ? "enough" : "may run out");
+    const bool show_anyway = qEnvironmentVariableIsSet("EDEN_TEST_MEMORY_WARNING");
+    if ((enough || UISettings::values.fefw_hide_memory_warning.GetValue()) && !show_anyway) {
+        return true;
+    }
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle(tr("Your PC is low on memory"));
+    box.setText(tr("The game may crash while it loads an area: it can need about %1 GB more "
+                   "memory, and your PC has %2 GB left to give.")
+                    .arg(NEEDED >> 30)
+                    .arg(static_cast<double>(after.commit_available) / (1ULL << 30), 0, 'f', 1));
+    box.setInformativeText(
+        tr("Close other programs, such as your browser, or make Windows' page file bigger:\n\n"
+           "1. Click Open Windows Settings below.\n"
+           "2. Choose the Advanced tab, then Change.\n"
+           "3. Untick \"Automatically manage paging file size for all drives\" if it's ticked.\n"
+           "4. Select a drive with at least 20 GB free, choose Custom size, type 16384 in both "
+           "boxes and click Set.\n"
+           "5. Click OK and restart your PC."));
+    auto* const start_button = box.addButton(tr("Start Anyway"), QMessageBox::AcceptRole);
+    auto* const settings_button =
+        box.addButton(tr("Open Windows Settings"), QMessageBox::ActionRole);
+    auto* const cancel_button = box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(start_button);
+    box.setEscapeButton(cancel_button);
+    auto* const hide_box = new QCheckBox(tr("Don't show again"), &box);
+    box.setCheckBox(hide_box);
+    box.exec();
+    if (hide_box->isChecked()) {
+        UISettings::values.fefw_hide_memory_warning.SetValue(true);
+        config->SaveAllValues();
+    }
+    if (box.clickedButton() == settings_button) {
+        // Performance Options; Windows asks for permission first.
+        QDesktopServices::openUrl(QUrl::fromLocalFile(
+            qEnvironmentVariable("SystemRoot", QStringLiteral("C:/Windows")) +
+            QStringLiteral("/System32/SystemPropertiesPerformance.exe")));
+        return false;
+    }
+    return box.clickedButton() == start_button;
+#else
+    return true;
+#endif
+}
+
 void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletParameters params,
                           StartGameType type) {
     LOG_INFO(Frontend, "Eden starting...");
@@ -2166,6 +2230,11 @@ void MainWindow::BootGame(const QString& filename, Service::AM::FrontendAppletPa
         return;
     }
 #endif
+
+    // Not when a game starts another program: the one before still holds its memory.
+    if (QtCommon::emu_thread == nullptr && !ConfirmEnoughMemory()) {
+        return;
+    }
 
     u64 title_id{0};
 

@@ -158,6 +158,10 @@ struct Values {
                                            Category::UiGeneral};
 #endif
 
+    // Fortune's Eden: "Don't show again" on the low memory warning as a game starts (#104)
+    Setting<bool> fefw_hide_memory_warning{linkage, false, "fefw_hide_memory_warning",
+                                           Category::UiGeneral};
+
     // Discord RPC
     Setting<bool> enable_discord_presence{linkage, false, "enable_discord_presence", Category::Ui};
 

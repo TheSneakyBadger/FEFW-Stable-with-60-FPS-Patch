@@ -280,6 +280,8 @@ private:
     void PreventOSSleep();
     void AllowOSSleep();
 
+    /// Warns when the PC may run out of memory in the game (#104). False: don't start it.
+    bool ConfirmEnoughMemory();
     bool LoadROM(const QString& filename, Service::AM::FrontendAppletParameters params);
     void BootGame(const QString& filename, Service::AM::FrontendAppletParameters params,
                   StartGameType with_config = StartGameType::Normal);
